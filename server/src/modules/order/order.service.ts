@@ -7,6 +7,7 @@ import { paymentSessionService } from "./payment-session.service"
 import { OrderDTO } from "./order.types"
 import { VIETQR_PROVIDER_ID } from "./vietqr.service"
 import { ebookService } from "../ebook/ebook.service"
+import { locationInventoryService } from "../inventory/location-inventory.service"
 
 // Port of Lupus checkout: complete-cart workflow + create-order + payment collection flow
 // (packages/core/core-flows/src/cart/workflows/complete-cart.ts + order/workflows/create-order.ts).
@@ -87,21 +88,6 @@ export class OrderService {
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
-      // Re-verify inventory inside tx (row lock equivalent via inventory check + decrement)
-      for (const item of cart.items) {
-        if (!item.variant_id) {
-          continue
-        }
-        const inv = await client.query(
-          `SELECT il.stocked_quantity FROM inventory_level il
-           JOIN product_variant v ON v.id=il.variant_id
-           WHERE il.variant_id=$1 AND v.manage_inventory=TRUE`,
-          [item.variant_id]
-        )
-        if (inv.rows[0] && inv.rows[0].stocked_quantity < item.quantity) {
-          throw Object.assign(new Error(`Insufficient stock for ${item.title}`), { statusCode: 400 })
-        }
-      }
       const pc = cartPcId
         ? await client.query(`SELECT * FROM payment_collection WHERE id=$1`, [cartPcId])
         : await client.query(`INSERT INTO payment_collection (currency_code, amount, status) VALUES ($1,$2,'not_paid') RETURNING *`, [cart.currency_code, cart.totals.total])
@@ -112,17 +98,36 @@ export class OrderService {
       )
       const order = o.rows[0]
       for (const item of cart.items) {
-        await client.query(
-          `INSERT INTO order_line_item (order_id, variant_id, product_id, title, variant_title, variant_sku, quantity, unit_price, discount_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        const line = await client.query(
+          `INSERT INTO order_line_item (order_id, variant_id, product_id, title, variant_title, variant_sku, quantity, unit_price, discount_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
           [order.id, item.variant_id, item.product_id, item.title, (item as any).variant_title ?? null, (item as any).variant_sku ?? null, item.quantity, item.unit_price, (item as any).discount_total ?? 0]
         )
         if (item.variant_id) {
-          await client.query(
-            `UPDATE inventory_level SET stocked_quantity = stocked_quantity - $2
-             WHERE variant_id=$1 AND stocked_quantity >= $2
-               AND EXISTS (SELECT 1 FROM product_variant v WHERE v.id=$1 AND v.manage_inventory=TRUE)`,
-            [item.variant_id, item.quantity]
-          )
+          const usesLocationInventory = await locationInventoryService.reserveVariant(client, {
+            variantId: item.variant_id,
+            lineItemId: line.rows[0].id,
+            orderId: order.id,
+            quantity: item.quantity,
+          })
+          // Old products may still use the single-row inventory table. Keep that path
+          // compatible, while all location-managed products now create reservations.
+          if (!usesLocationInventory) {
+            const variant = await client.query(`SELECT manage_inventory, allow_backorder FROM product_variant WHERE id=$1`, [item.variant_id])
+            if (variant.rows[0]?.manage_inventory && !variant.rows[0]?.allow_backorder) {
+              const decremented = await client.query(
+                `UPDATE inventory_level SET stocked_quantity=stocked_quantity-$2, updated_at=NOW()
+                 WHERE variant_id=$1 AND stocked_quantity >= $2`,
+                [item.variant_id, item.quantity]
+              )
+              if (decremented.rowCount === 0) {
+                const tracked = await client.query(`SELECT stocked_quantity FROM inventory_level WHERE variant_id=$1`, [item.variant_id])
+                if (tracked.rows[0]) {
+                  throw Object.assign(new Error(`Insufficient stock for ${item.title}`), { statusCode: 400 })
+                }
+              }
+            }
+          }
         }
       }
       // Snapshot cart addresses onto the order (Lupus copies addresses at checkout)
@@ -247,7 +252,22 @@ export class OrderService {
   }
 
   async cancel(id: string): Promise<void> {
-    await pool.query(`UPDATE "order" SET status='canceled', canceled_at=NOW() WHERE id=$1`, [id])
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const current = await client.query(`SELECT status FROM "order" WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [id])
+      if (!current.rows[0]) throw Object.assign(new Error("Order not found"), { statusCode: 404 })
+      if (current.rows[0].status !== "canceled") {
+        await locationInventoryService.releaseForOrder(client, id)
+        await client.query(`UPDATE "order" SET status='canceled', canceled_at=NOW() WHERE id=$1`, [id])
+      }
+      await client.query("COMMIT")
+    } catch (error) {
+      await client.query("ROLLBACK")
+      throw error
+    } finally {
+      client.release()
+    }
     await ebookService.revokeForOrder(id, "Đơn hàng đã bị hủy")
     const o = await pool.query(`SELECT email, total FROM "order" WHERE id=$1`, [id])
     await eventBus.emit("order.canceled", { order_id: id, email: o.rows[0]?.email }).catch(() => undefined)

@@ -143,10 +143,7 @@ export function InventoryDetailPage() {
     {
       key: "available",
       label: "Available",
-      render: (l: any) =>
-        (
-          Number(l.stocked_quantity ?? 0) - Number(l.reserved_quantity ?? 0)
-        ).toLocaleString(),
+      render: (l: any) => Number(l.stocked_quantity ?? 0).toLocaleString(),
     },
   ];
 
@@ -258,7 +255,7 @@ export function InventoryDetailPage() {
                   ],
                   [
                     "Available",
-                    `${(stocked - reserved).toLocaleString()} across ${locCount} location${locCount === 1 ? "" : "s"}`,
+                    `${stocked.toLocaleString()} across ${locCount} location${locCount === 1 ? "" : "s"}`,
                   ],
                 ]}
               />

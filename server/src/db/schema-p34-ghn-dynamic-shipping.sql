@@ -2,6 +2,9 @@
 -- of the order total; GHN still charges the shop because create-order uses
 -- payment_type_id=1.
 
+ALTER TABLE cart_shipping_method
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 INSERT INTO stock_location_fulfillment_provider (stock_location_id, provider_id)
 SELECT DISTINCT fs.stock_location_id, 'ghn'
 FROM shipping_option so

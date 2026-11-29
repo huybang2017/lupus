@@ -495,14 +495,7 @@ ordersCompatRouter.post("/admin/orders/:id/fulfillments/:fulfillmentId/mark-as-d
   try {
     const { no_notification } = z.object({ no_notification: z.boolean().optional() }).parse(req.body ?? {})
     void no_notification
-    const r = await pool.query(
-      `UPDATE fulfillment SET shipped_at=COALESCE(shipped_at,NOW()), delivered_at=NOW()
-       WHERE id=$1 AND order_id=$2 AND canceled_at IS NULL AND delivered_at IS NULL AND deleted_at IS NULL`,
-      [req.params.fulfillmentId, req.params.id]
-    )
-    if (r.rowCount === 0) {
-      throw Object.assign(new Error("Fulfillment cannot be delivered"), { statusCode: 400 })
-    }
+    await fulfillmentService.markDelivered(req.params.fulfillmentId, { shipIfNeeded: true, orderId: req.params.id })
     res.json({ order: await buildAdminOrder(req.params.id) })
   } catch (e) {
     next(e)

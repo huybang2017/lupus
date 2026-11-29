@@ -173,10 +173,7 @@ export function ReservationDetailPage() {
                   [
                     "Available at this location",
                     atLoc
-                      ? (
-                          Number(atLoc.stocked_quantity ?? 0) -
-                          Number(atLoc.reserved_quantity ?? 0)
-                        ).toLocaleString()
+                      ? Number(atLoc.stocked_quantity ?? 0).toLocaleString()
                       : "–",
                   ],
                   [
@@ -219,7 +216,7 @@ export function ReservationDetailPage() {
                   ],
                   [
                     "Available",
-                    `${(totalStocked - totalReserved).toLocaleString()} across ${levels.length} location${levels.length === 1 ? "" : "s"}`,
+                    `${totalStocked.toLocaleString()} across ${levels.length} location${levels.length === 1 ? "" : "s"}`,
                   ],
                 ]}
               />

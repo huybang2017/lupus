@@ -248,32 +248,35 @@ export class CartService {
         [cartId]
       )
       for (const method of calculated.rows) {
+        let offered: any
         try {
-          const offered = (await fulfillmentService.optionsForCart(cartId)).find(
+          offered = (await fulfillmentService.optionsForCart(cartId)).find(
             (option: any) => option.id === method.shipping_option_id
           )
-          if (!offered) {
-            await pool.query(`DELETE FROM cart_shipping_method WHERE id=$1`, [method.id])
-            continue
-          }
-          const methodData = {
-            ...(method.data ?? {}),
-            ...(offered.data ?? {}),
-            provider_id: offered.provider_id,
-            price_type: offered.price_type,
-            quoted_amount: Number(offered.amount),
-            currency_code: offered.currency_code,
-          }
-          await pool.query(`UPDATE cart_shipping_method SET amount=$2, data=$3, updated_at=NOW() WHERE id=$1`, [
-            method.id,
-            Number(offered.amount),
-            JSON.stringify(methodData),
-          ])
-        } catch {
+        } catch (error: any) {
+          if (!error?.statusCode) throw error
           // An address or cart mutation can invalidate an old quote. Remove it so
           // checkout asks the customer to select delivery again with a valid quote.
           await pool.query(`DELETE FROM cart_shipping_method WHERE id=$1`, [method.id])
+          continue
         }
+        if (!offered) {
+          await pool.query(`DELETE FROM cart_shipping_method WHERE id=$1`, [method.id])
+          continue
+        }
+        const methodData = {
+          ...(method.data ?? {}),
+          ...(offered.data ?? {}),
+          provider_id: offered.provider_id,
+          price_type: offered.price_type,
+          quoted_amount: Number(offered.amount),
+          currency_code: offered.currency_code,
+        }
+        await pool.query(`UPDATE cart_shipping_method SET amount=$2, data=$3, updated_at=NOW() WHERE id=$1`, [
+          method.id,
+          Number(offered.amount),
+          JSON.stringify(methodData),
+        ])
       }
     }
     await promotionService.recompute(cartId)

@@ -3,8 +3,8 @@ import { locationInventoryService } from "./location-inventory.service"
 
 // Port of Lupus confirm-variant-inventory workflow step + reservation logic (simplified to
 // single-location levels; Lupus: stock_location + inventory_item + reservation per location).
-// available = stocked - reserved. addItem path reserves implicitly by checking; checkout
-// decrements stocked (like Lupus's create-reservations on complete-cart).
+// stocked is the sellable bucket and reserved is the held bucket. Cart mutations only
+// check availability; checkout atomically moves location stock into reservations.
 export class InventoryService {
   async ensureAvailable(variantId: string, quantity: number): Promise<void> {
     if (!Number.isInteger(quantity) || quantity <= 0) {

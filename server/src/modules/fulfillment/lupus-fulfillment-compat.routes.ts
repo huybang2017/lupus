@@ -118,7 +118,7 @@ async function hydrateInventoryItem(id: string) {
       location_id: l.location_id,
       stocked_quantity: l.stocked_quantity,
       reserved_quantity: l.reserved_quantity,
-      available_quantity: Number(l.stocked_quantity) - Number(l.reserved_quantity),
+      available_quantity: Number(l.stocked_quantity),
       incoming_quantity: l.incoming_quantity,
     })),
   }
@@ -166,7 +166,7 @@ function toLevelDto(l: any) {
     location_id: l.location_id,
     stocked_quantity: l.stocked_quantity,
     reserved_quantity: l.reserved_quantity,
-    available_quantity: Number(l.stocked_quantity) - Number(l.reserved_quantity),
+    available_quantity: Number(l.stocked_quantity),
     incoming_quantity: l.incoming_quantity,
   }
 }
@@ -498,6 +498,7 @@ fulfillmentCompatRouter.get("/admin/reservations/:id", requireAuth, async (req, 
 })
 
 fulfillmentCompatRouter.post("/admin/reservations/:id", requireAuth, async (req, res, next) => {
+  const client = await pool.connect()
   try {
     const body = z
       .object({
@@ -508,53 +509,76 @@ fulfillmentCompatRouter.post("/admin/reservations/:id", requireAuth, async (req,
         line_item_id: z.string().nullish(),
       })
       .parse(req.body)
-    const cur = await pool.query(`SELECT * FROM reservation_item WHERE id=$1 AND deleted_at IS NULL`, [req.params.id])
+    await client.query("BEGIN")
+    const cur = await client.query(`SELECT * FROM reservation_item WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [req.params.id])
     if (!cur.rows[0]) {
       throw notFound(`Reservation with id ${req.params.id} was not found`)
     }
     const prev = cur.rows[0]
-    if (body.quantity != null && body.quantity !== prev.quantity && !prev.allow_backorder) {
-      const delta = body.quantity - prev.quantity
-      if (delta > 0) {
-        const lvl = await pool.query(`SELECT stocked_quantity, reserved_quantity FROM inventory_level_location WHERE inventory_item_id=$1 AND location_id=$2`, [prev.inventory_item_id, prev.location_id])
-        const avail = lvl.rows[0] ? Number(lvl.rows[0].stocked_quantity) - Number(lvl.rows[0].reserved_quantity) : 0
-        if (avail < delta) {
-          throw Object.assign(new Error(`Insufficient stock at location (available ${avail})`), { statusCode: 400 })
-        }
+    const nextQuantity = body.quantity ?? Number(prev.quantity)
+    const nextLocation = body.location_id ?? prev.location_id
+    if (!prev.allow_backorder && (nextQuantity !== Number(prev.quantity) || nextLocation !== prev.location_id)) {
+      const released = await client.query(
+        `UPDATE inventory_level_location
+         SET stocked_quantity=stocked_quantity+$3, reserved_quantity=reserved_quantity-$3, updated_at=NOW()
+         WHERE inventory_item_id=$1 AND location_id=$2 AND reserved_quantity >= $3`,
+        [prev.inventory_item_id, prev.location_id, prev.quantity]
+      )
+      if (released.rowCount === 0) {
+        throw Object.assign(new Error(`Reserved stock is inconsistent for reservation ${prev.id}`), { statusCode: 409 })
       }
-      await pool.query(`UPDATE inventory_level_location SET reserved_quantity = GREATEST(0, reserved_quantity + $3) WHERE inventory_item_id=$1 AND location_id=$2`, [
-        prev.inventory_item_id,
-        prev.location_id,
-        delta,
-      ])
+      const reserved = await client.query(
+        `UPDATE inventory_level_location
+         SET stocked_quantity=stocked_quantity-$3, reserved_quantity=reserved_quantity+$3, updated_at=NOW()
+         WHERE inventory_item_id=$1 AND location_id=$2 AND stocked_quantity >= $3`,
+        [prev.inventory_item_id, nextLocation, nextQuantity]
+      )
+      if (reserved.rowCount === 0) {
+        const lvl = await client.query(`SELECT stocked_quantity FROM inventory_level_location WHERE inventory_item_id=$1 AND location_id=$2`, [prev.inventory_item_id, nextLocation])
+        throw Object.assign(new Error(`Insufficient stock at location (available ${Number(lvl.rows[0]?.stocked_quantity ?? 0)})`), { statusCode: 400 })
+      }
     }
-    const upd = await pool.query(
+    const upd = await client.query(
       `UPDATE reservation_item SET quantity=COALESCE($2, quantity), description=COALESCE($3, description), metadata=COALESCE($4, metadata), location_id=COALESCE($5, location_id), line_item_id=COALESCE($6, line_item_id) WHERE id=$1 RETURNING *`,
       [req.params.id, body.quantity ?? null, body.description ?? null, body.metadata ? JSON.stringify(body.metadata) : null, body.location_id ?? null, body.line_item_id ?? null]
     )
+    await client.query("COMMIT")
     res.json({ reservation: upd.rows[0] })
   } catch (e) {
+    await client.query("ROLLBACK")
     next(e)
+  } finally {
+    client.release()
   }
 })
 
 fulfillmentCompatRouter.delete("/admin/reservations/:id", requireAuth, async (req, res, next) => {
+  const client = await pool.connect()
   try {
-    const cur = await pool.query(`SELECT * FROM reservation_item WHERE id=$1 AND deleted_at IS NULL`, [req.params.id])
+    await client.query("BEGIN")
+    const cur = await client.query(`SELECT * FROM reservation_item WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, [req.params.id])
     if (!cur.rows[0]) {
       throw notFound(`Reservation with id ${req.params.id} was not found`)
     }
     if (!cur.rows[0].allow_backorder) {
-      await pool.query(`UPDATE inventory_level_location SET reserved_quantity = GREATEST(0, reserved_quantity - $3) WHERE inventory_item_id=$1 AND location_id=$2`, [
-        cur.rows[0].inventory_item_id,
-        cur.rows[0].location_id,
-        cur.rows[0].quantity,
-      ])
+      const released = await client.query(
+        `UPDATE inventory_level_location
+         SET stocked_quantity=stocked_quantity+$3, reserved_quantity=reserved_quantity-$3, updated_at=NOW()
+         WHERE inventory_item_id=$1 AND location_id=$2 AND reserved_quantity >= $3`,
+        [cur.rows[0].inventory_item_id, cur.rows[0].location_id, cur.rows[0].quantity]
+      )
+      if (released.rowCount === 0) {
+        throw Object.assign(new Error(`Reserved stock is inconsistent for reservation ${cur.rows[0].id}`), { statusCode: 409 })
+      }
     }
-    await pool.query(`UPDATE reservation_item SET deleted_at=NOW() WHERE id=$1`, [req.params.id])
+    await client.query(`UPDATE reservation_item SET deleted_at=NOW() WHERE id=$1`, [req.params.id])
+    await client.query("COMMIT")
     res.json({ id: req.params.id, object: "reservation", deleted: true })
   } catch (e) {
+    await client.query("ROLLBACK")
     next(e)
+  } finally {
+    client.release()
   }
 })
 

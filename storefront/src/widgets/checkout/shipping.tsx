@@ -155,6 +155,14 @@ const Shipping: React.FC<ShippingProps> = ({
     })
 
     await setShippingMethod({ cartId: cart.id, shippingMethodId: id })
+      .then((updatedCart) => {
+        const persisted = updatedCart.shipping_methods?.some(
+          (method) => method.shipping_option_id === id
+        )
+        if (!persisted) {
+          throw new Error("Phương thức giao hàng chưa được lưu. Vui lòng chọn lại hoặc thử lại sau.")
+        }
+      })
       .catch((err) => {
         setShippingMethodId(currentId)
 

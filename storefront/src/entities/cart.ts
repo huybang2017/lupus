@@ -146,6 +146,7 @@ export async function setShippingMethod({ cartId, shippingMethodId }: { cartId: 
     body: { option_id: shippingMethodId },
   })
   publish(resp.cart)
+  return resp.cart
 }
 
 /** Lupus initiatePaymentSession: one payment collection per cart, then a session for the chosen provider. */

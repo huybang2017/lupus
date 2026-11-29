@@ -200,9 +200,9 @@ dashboardRouter.get("/admin/dashboard", requireAuth, async (req, res, next) => {
     )
 
     const lowItems = await pool.query(
-      `SELECT ii.id, COALESCE(ii.title, ii.sku) AS title, ii.sku, SUM(l.stocked_quantity - l.reserved_quantity)::int AS available
+      `SELECT ii.id, COALESCE(ii.title, ii.sku) AS title, ii.sku, SUM(l.stocked_quantity)::int AS available
        FROM inventory_item ii JOIN inventory_level_location l ON l.inventory_item_id = ii.id
-       WHERE ii.deleted_at IS NULL GROUP BY ii.id HAVING SUM(l.stocked_quantity - l.reserved_quantity) <= $1
+       WHERE ii.deleted_at IS NULL GROUP BY ii.id HAVING SUM(l.stocked_quantity) <= $1
        ORDER BY available ASC, ii.created_at DESC LIMIT 5`,
       [LOW_STOCK_AT]
     )
@@ -223,7 +223,7 @@ dashboardRouter.get("/admin/dashboard", requireAuth, async (req, res, next) => {
       low_stock: await one(
         `SELECT COUNT(*)::int AS c FROM (
            SELECT inventory_item_id FROM inventory_level_location GROUP BY inventory_item_id
-           HAVING SUM(stocked_quantity - reserved_quantity) <= $1) s`,
+           HAVING SUM(stocked_quantity) <= $1) s`,
         [LOW_STOCK_AT]
       ),
       draft_products: await one(`SELECT COUNT(*)::int AS c FROM product WHERE deleted_at IS NULL AND status = 'draft'`),

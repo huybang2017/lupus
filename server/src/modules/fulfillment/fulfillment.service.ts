@@ -1,6 +1,7 @@
 import { pool } from "../../db"
 import { ghnQuoteService } from "./ghn-quote.service"
 import { locationsService } from "./locations.service"
+import { locationInventoryService } from "../inventory/location-inventory.service"
 
 async function applyCalculatedShippingPrice(options: any[], kind: "cart" | "order", id: string) {
   let ghnQuote: ReturnType<typeof ghnQuoteService.forCart> | null = null
@@ -299,16 +300,36 @@ export class FulfillmentService {
     await eventBus.emit("fulfillment.shipped", { fulfillment_id: id, order_id: r.rows[0]?.order_id }).catch(() => undefined)
   }
 
-  async markDelivered(id: string) {
-    const r = await pool.query(
-      `UPDATE fulfillment SET delivered_at=NOW() WHERE id=$1 AND shipped_at IS NOT NULL AND canceled_at IS NULL AND delivered_at IS NULL RETURNING order_id`,
-      [id]
-    )
-    if (r.rowCount === 0) {
-      throw Object.assign(new Error("Fulfillment cannot be delivered (ship first)"), { statusCode: 400 })
+  async markDelivered(id: string, options: { shipIfNeeded?: boolean; orderId?: string } = {}) {
+    const client = await pool.connect()
+    let orderId: string | undefined
+    try {
+      await client.query("BEGIN")
+      const r = await client.query(
+        `UPDATE fulfillment
+         SET shipped_at=CASE WHEN $3::boolean THEN COALESCE(shipped_at,NOW()) ELSE shipped_at END,
+             delivered_at=NOW()
+         WHERE id=$1
+           AND ($2::text IS NULL OR order_id=$2)
+           AND ($3::boolean OR shipped_at IS NOT NULL)
+           AND canceled_at IS NULL AND delivered_at IS NULL AND deleted_at IS NULL
+         RETURNING order_id`,
+        [id, options.orderId ?? null, options.shipIfNeeded ?? false]
+      )
+      if (r.rowCount === 0) {
+        throw Object.assign(new Error("Fulfillment cannot be delivered (ship first)"), { statusCode: 400 })
+      }
+      orderId = r.rows[0]?.order_id
+      await locationInventoryService.fulfillForFulfillment(client, id)
+      await client.query("COMMIT")
+    } catch (error) {
+      await client.query("ROLLBACK")
+      throw error
+    } finally {
+      client.release()
     }
     const { eventBus } = await import("../infra/platform-infra.service")
-    await eventBus.emit("fulfillment.delivered", { fulfillment_id: id, order_id: r.rows[0]?.order_id }).catch(() => undefined)
+    await eventBus.emit("fulfillment.delivered", { fulfillment_id: id, order_id: orderId }).catch(() => undefined)
   }
 
   async cancel(id: string) {

@@ -76,7 +76,7 @@ export function CreateReservationPage() {
   const level = levels.find((l) => l.location_id === locationId);
   const unit: string | undefined = selected?.metadata?.unit_of_measure;
   const available = level
-    ? Number(level.available_quantity ?? Number(level.stocked_quantity) - Number(level.reserved_quantity))
+    ? Number(level.available_quantity ?? level.stocked_quantity)
     : 0;
   const qtyNum = quantity.trim() === "" ? 0 : Number(quantity);
   const ready = !!itemId && !!locationId;

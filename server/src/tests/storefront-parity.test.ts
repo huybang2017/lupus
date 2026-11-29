@@ -5,6 +5,7 @@ import { pool } from "../db"
 import { buildApp } from "../app"
 import { productService } from "../modules/product/product.service"
 import { regionService } from "../modules/region/region.service"
+import { fulfillmentService } from "../modules/fulfillment/fulfillment.service"
 
 // Lupus Next.js storefront contract: the Store API shapes and flows the ported storefront relies on
 // (regions, products with calculated prices and filters, categories tree, collections, carts with
@@ -98,6 +99,8 @@ describe("storefront parity", () => {
   let tagId = ""
   let cartId = ""
   let orderId = ""
+  let inventoryItemId = ""
+  let stockLocationId = ""
   let token = ""
 
   before(async () => {
@@ -131,6 +134,10 @@ describe("storefront parity", () => {
     await pool.query(`INSERT INTO product_tags (product_id, tag_id) VALUES ($1,$2)`, [productId, tagId])
     const v = await pool.query(`SELECT id FROM product_variant WHERE product_id=$1 AND title='M'`, [productId])
     variantId = v.rows[0].id
+    stockLocationId = (await pool.query(`INSERT INTO stock_location (name) VALUES ($1) RETURNING id`, [`SF warehouse ${T}`])).rows[0].id
+    inventoryItemId = (await pool.query(`INSERT INTO inventory_item (sku, title) VALUES ($1,$2) RETURNING id`, [`SF-${T}`, `SF inventory ${T}`])).rows[0].id
+    await pool.query(`INSERT INTO variant_inventory_item (variant_id, inventory_item_id, required_quantity) VALUES ($1,$2,1)`, [variantId, inventoryItemId])
+    await pool.query(`INSERT INTO inventory_level_location (inventory_item_id, location_id, stocked_quantity) VALUES ($1,$2,50)`, [inventoryItemId, stockLocationId])
     for (const row of (await pool.query(`SELECT id FROM product_variant WHERE product_id=$1`, [productId])).rows) {
       await pool.query(`INSERT INTO inventory_level (variant_id, stocked_quantity) VALUES ($1,50) ON CONFLICT (variant_id) DO UPDATE SET stocked_quantity=50`, [row.id])
     }
@@ -143,6 +150,8 @@ describe("storefront parity", () => {
     await pool.query(`DELETE FROM customer WHERE email=$1`, [email]).catch(swallow)
     await pool.query(`DELETE FROM provider_identity WHERE entity_id=$1`, [email]).catch(swallow)
     for (const id of created.products) await pool.query(`DELETE FROM product WHERE id=$1`, [id]).catch(swallow)
+    if (inventoryItemId) await pool.query(`DELETE FROM inventory_item WHERE id=$1`, [inventoryItemId]).catch(swallow)
+    if (stockLocationId) await pool.query(`DELETE FROM stock_location WHERE id=$1`, [stockLocationId]).catch(swallow)
     for (const id of created.categories) await pool.query(`DELETE FROM product_category WHERE id=$1`, [id]).catch(swallow)
     for (const id of created.collections) await pool.query(`DELETE FROM product_collection WHERE id=$1`, [id]).catch(swallow)
     for (const id of created.tags) await pool.query(`DELETE FROM product_tag WHERE id=$1`, [id]).catch(swallow)
@@ -326,8 +335,9 @@ describe("storefront parity", () => {
   })
 
   it("complete: order carries addresses, payment and Lupus totals", async () => {
+    await pool.query(`INSERT INTO cart_shipping_method (cart_id, name, amount) VALUES ($1,'Test delivery',0)`, [cartId])
     const done = await api("POST", `/store/carts/${cartId}/complete`)
-    assert.equal(done.status, 201)
+    assert.equal(done.status, 201, JSON.stringify(done.json))
     assert.equal(done.json.type, "order")
     const order = done.json.order
     orderId = order.id
@@ -340,6 +350,27 @@ describe("storefront parity", () => {
     assert.equal(order.items[0].variant_title, "M")
     assert.equal(order.items[0].total, 5000)
     assert.equal(order.fulfillment_status, "not_fulfilled")
+    const held = await pool.query(
+      `SELECT stocked_quantity, reserved_quantity FROM inventory_level_location WHERE inventory_item_id=$1 AND location_id=$2`,
+      [inventoryItemId, stockLocationId]
+    )
+    assert.deepEqual(held.rows[0], { stocked_quantity: 48, reserved_quantity: 2 })
+    const reservation = await pool.query(
+      `SELECT quantity, line_item_id FROM reservation_item WHERE inventory_item_id=$1 AND deleted_at IS NULL`,
+      [inventoryItemId]
+    )
+    assert.deepEqual(reservation.rows[0], { quantity: 2, line_item_id: order.items[0].id })
+
+    const fulfillment = await fulfillmentService.createFulfillment(order.id, [{ line_item_id: order.items[0].id, quantity: 2 }])
+    await fulfillmentService.markShipped(fulfillment.id)
+    await fulfillmentService.markDelivered(fulfillment.id)
+    const delivered = await pool.query(
+      `SELECT stocked_quantity, reserved_quantity FROM inventory_level_location WHERE inventory_item_id=$1 AND location_id=$2`,
+      [inventoryItemId, stockLocationId]
+    )
+    assert.deepEqual(delivered.rows[0], { stocked_quantity: 48, reserved_quantity: 0 })
+    assert.equal((await pool.query(`SELECT 1 FROM reservation_item WHERE inventory_item_id=$1 AND deleted_at IS NULL`, [inventoryItemId])).rowCount, 0)
+    await assert.rejects(() => fulfillmentService.markDelivered(fulfillment.id), /cannot be delivered/)
     const again = await api("GET", `/store/orders/${orderId}`)
     assert.equal(again.json.order.id, orderId)
     const dupe = await api("POST", `/store/carts/${cartId}/complete`)
