@@ -60,6 +60,13 @@ export class CartService {
       [cartId, input.variant_id]
     )
     const wantQty = (existing.rows[0]?.quantity ?? 0) + input.quantity
+    const ebook = await pool.query(
+      `SELECT 1 FROM ebook_asset WHERE variant_id=$1 AND is_active=TRUE AND deleted_at IS NULL LIMIT 1`,
+      [input.variant_id]
+    )
+    if (ebook.rows[0] && wantQty !== 1) {
+      throw Object.assign(new Error("Mỗi tài khoản chỉ cần mua một bản sách điện tử"), { statusCode: 400 })
+    }
     await inventoryService.ensureAvailable(input.variant_id, wantQty)
     // get-variants-and-items-with-prices: price-list + customer-group aware resolution
     const unitPrice = await pricingService.resolveUnitPrice(input.variant_id, currency, wantQty, cart.rows[0].customer_id)
@@ -101,6 +108,13 @@ export class CartService {
     if (!line.rows[0]) {
       throw Object.assign(new Error("Line item not found"), { statusCode: 404 })
     }
+    const ebook = await pool.query(
+      `SELECT 1 FROM ebook_asset WHERE variant_id=$1 AND is_active=TRUE AND deleted_at IS NULL LIMIT 1`,
+      [line.rows[0].variant_id]
+    )
+    if (ebook.rows[0] && quantity !== 1) {
+      throw Object.assign(new Error("Số lượng sách điện tử luôn là 1"), { statusCode: 400 })
+    }
     await inventoryService.ensureAvailable(line.rows[0].variant_id, quantity)
     await pool.query(`UPDATE cart_line_item SET quantity=$1, updated_at=NOW() WHERE id=$2`, [quantity, lineId])
     await this.refresh(cartId)
@@ -133,7 +147,15 @@ export class CartService {
     if (!option) {
       throw Object.assign(new Error("Shipping option is not available for this cart"), { statusCode: 400 })
     }
-    return this.setShipping(cartId, option.name, Number(option.amount), option.id, data)
+    const trustedData = {
+      ...(option.data ?? {}),
+      ...(data ?? {}),
+      provider_id: option.provider_id,
+      price_type: option.price_type,
+      quoted_amount: Number(option.amount),
+      currency_code: option.currency_code,
+    }
+    return this.setShipping(cartId, option.name, Number(option.amount), option.id, trustedData)
   }
 
   async setAddress(cartId: string, kind: "shipping" | "billing", address: Record<string, string | null | undefined>): Promise<CartDTO> {
@@ -194,12 +216,66 @@ export class CartService {
   }
 
   async transferCustomer(cartId: string, customerId: string): Promise<CartDTO> {
-    await pool.query(`UPDATE cart SET customer_id=$2, updated_at=NOW() WHERE id=$1`, [cartId, customerId])
+    await pool.query(
+      `UPDATE cart SET customer_id=$2, email=(SELECT email FROM customer WHERE id=$2 AND deleted_at IS NULL), updated_at=NOW() WHERE id=$1`,
+      [cartId, customerId]
+    )
     return this.retrieve(cartId) as Promise<CartDTO>
   }
 
   /** Mirrors refresh-cart-items + update-cart-promotions + update-tax-lines steps. */
   private async refresh(cartId: string): Promise<void> {
+    const physical = await pool.query(
+      `SELECT 1 FROM cart_line_item li
+       WHERE li.cart_id=$1 AND li.deleted_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM ebook_asset ea
+           WHERE ea.variant_id=li.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL
+         )
+       LIMIT 1`,
+      [cartId]
+    )
+    // A cart can become digital-only after a physical title is removed. Any
+    // previously selected shipping method must then disappear from its total.
+    if (!physical.rows[0]) {
+      await pool.query(`DELETE FROM cart_shipping_method WHERE cart_id=$1`, [cartId])
+    } else {
+      const calculated = await pool.query(
+        `SELECT csm.id, csm.shipping_option_id, csm.data
+         FROM cart_shipping_method csm
+         JOIN shipping_option so ON so.id=csm.shipping_option_id AND so.deleted_at IS NULL
+         WHERE csm.cart_id=$1 AND so.price_type='calculated'`,
+        [cartId]
+      )
+      for (const method of calculated.rows) {
+        try {
+          const offered = (await fulfillmentService.optionsForCart(cartId)).find(
+            (option: any) => option.id === method.shipping_option_id
+          )
+          if (!offered) {
+            await pool.query(`DELETE FROM cart_shipping_method WHERE id=$1`, [method.id])
+            continue
+          }
+          const methodData = {
+            ...(method.data ?? {}),
+            ...(offered.data ?? {}),
+            provider_id: offered.provider_id,
+            price_type: offered.price_type,
+            quoted_amount: Number(offered.amount),
+            currency_code: offered.currency_code,
+          }
+          await pool.query(`UPDATE cart_shipping_method SET amount=$2, data=$3, updated_at=NOW() WHERE id=$1`, [
+            method.id,
+            Number(offered.amount),
+            JSON.stringify(methodData),
+          ])
+        } catch {
+          // An address or cart mutation can invalidate an old quote. Remove it so
+          // checkout asks the customer to select delivery again with a valid quote.
+          await pool.query(`DELETE FROM cart_shipping_method WHERE id=$1`, [method.id])
+        }
+      }
+    }
     await promotionService.recompute(cartId)
     await taxService.refreshForCart(cartId)
   }

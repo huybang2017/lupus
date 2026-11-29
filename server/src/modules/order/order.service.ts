@@ -6,6 +6,7 @@ import { captureDemoBankPayment, DEMO_BANK_PROVIDER_ID, DemoBankCredentials } fr
 import { paymentSessionService } from "./payment-session.service"
 import { OrderDTO } from "./order.types"
 import { VIETQR_PROVIDER_ID } from "./vietqr.service"
+import { ebookService } from "../ebook/ebook.service"
 
 // Port of Lupus checkout: complete-cart workflow + create-order + payment collection flow
 // (packages/core/core-flows/src/cart/workflows/complete-cart.ts + order/workflows/create-order.ts).
@@ -26,6 +27,32 @@ export class OrderService {
     if (cart.items.length === 0) {
       throw Object.assign(new Error("Cart is empty"), { statusCode: 400 })
     }
+    const hasEbook = cart.items.some((item: any) => item.requires_shipping === false)
+    const hasPhysical = cart.items.some((item: any) => item.requires_shipping !== false)
+    if (hasEbook) {
+      if (!cart.customer_id) {
+        throw Object.assign(new Error("Vui lòng đăng nhập trước khi mua sách điện tử"), { statusCode: 401 })
+      }
+      const account = await pool.query(
+        `SELECT email FROM customer WHERE id=$1 AND has_account=TRUE AND deleted_at IS NULL`,
+        [cart.customer_id]
+      )
+      if (!account.rows[0]) {
+        throw Object.assign(new Error("Sách điện tử cần một tài khoản khách hàng đã đăng ký"), { statusCode: 400 })
+      }
+      cart.email = account.rows[0].email
+    }
+    if (hasPhysical) {
+      const delivery = await pool.query(
+        `SELECT
+           EXISTS(SELECT 1 FROM cart_address WHERE cart_id=$1 AND kind='shipping') AS has_address,
+           EXISTS(SELECT 1 FROM cart_shipping_method WHERE cart_id=$1) AS has_method`,
+        [cart.id]
+      )
+      if (!delivery.rows[0]?.has_address || !delivery.rows[0]?.has_method) {
+        throw Object.assign(new Error("Vui lòng chọn địa chỉ và phương thức giao sách giấy"), { statusCode: 400 })
+      }
+    }
     step("validate-cart")
     // Lupus complete-cart: a payment collection initiated for the cart is authorized through its
     // pending session (the manual / pp_system_default provider authorizes immediately). A cart without
@@ -40,6 +67,9 @@ export class OrderService {
       )
       if (pending.rows[0]) {
         pendingSession = pending.rows[0]
+        if (hasEbook && ["manual", "pp_system_default"].includes(pending.rows[0].provider_id)) {
+          throw Object.assign(new Error("Đơn có sách điện tử cần được thanh toán trực tuyến trước khi cấp quyền tải"), { statusCode: 400 })
+        }
         await pool.query(`UPDATE payment_collection SET amount=$2 WHERE id=$1`, [cartPcId, cart.totals.total])
         if (pending.rows[0].provider_id === VIETQR_PROVIDER_ID) {
           // A bank transfer is not paid merely because the customer placed the order.
@@ -62,7 +92,12 @@ export class OrderService {
         if (!item.variant_id) {
           continue
         }
-        const inv = await client.query(`SELECT stocked_quantity FROM inventory_level WHERE variant_id=$1`, [item.variant_id])
+        const inv = await client.query(
+          `SELECT il.stocked_quantity FROM inventory_level il
+           JOIN product_variant v ON v.id=il.variant_id
+           WHERE il.variant_id=$1 AND v.manage_inventory=TRUE`,
+          [item.variant_id]
+        )
         if (inv.rows[0] && inv.rows[0].stocked_quantity < item.quantity) {
           throw Object.assign(new Error(`Insufficient stock for ${item.title}`), { statusCode: 400 })
         }
@@ -83,13 +118,17 @@ export class OrderService {
         )
         if (item.variant_id) {
           await client.query(
-            `UPDATE inventory_level SET stocked_quantity = stocked_quantity - $2 WHERE variant_id=$1 AND stocked_quantity >= $2`,
+            `UPDATE inventory_level SET stocked_quantity = stocked_quantity - $2
+             WHERE variant_id=$1 AND stocked_quantity >= $2
+               AND EXISTS (SELECT 1 FROM product_variant v WHERE v.id=$1 AND v.manage_inventory=TRUE)`,
             [item.variant_id, item.quantity]
           )
         }
       }
       // Snapshot cart addresses onto the order (Lupus copies addresses at checkout)
-      const addrs = await client.query(`SELECT kind, first_name, last_name, company, address_1, address_2, city, country_code, province, postal_code, phone FROM cart_address WHERE cart_id=$1`, [cart.id])
+      const addrs = hasPhysical
+        ? await client.query(`SELECT kind, first_name, last_name, company, address_1, address_2, city, country_code, province, postal_code, phone FROM cart_address WHERE cart_id=$1`, [cart.id])
+        : { rows: [] as any[] }
       for (const a of addrs.rows) {
         await client.query(
           `INSERT INTO order_address (order_id, kind, first_name, last_name, company, address_1, address_2, city, country_code, province, postal_code, phone)
@@ -99,7 +138,9 @@ export class OrderService {
         )
       }
       // Snapshot the chosen shipping methods (Lupus order shipping methods)
-      const methods = await client.query(`SELECT shipping_option_id, name, amount, data FROM cart_shipping_method WHERE cart_id=$1`, [cart.id])
+      const methods = hasPhysical
+        ? await client.query(`SELECT shipping_option_id, name, amount, data FROM cart_shipping_method WHERE cart_id=$1`, [cart.id])
+        : { rows: [] as any[] }
       for (const m of methods.rows) {
         await client.query(`INSERT INTO order_shipping_method (order_id, shipping_option_id, name, amount, data) VALUES ($1,$2,$3,$4,$5)`, [
           order.id,
@@ -170,6 +211,9 @@ export class OrderService {
       step("create-payment-collection", { id: pc.rows[0].id })
       step("create-order", { id: order.id })
       const placed = (await this.retrieve(order.id)) as OrderDTO
+      if ((placed as any).payment_status === "captured") {
+        await ebookService.grantForCapturedOrder(order.id)
+      }
       await eventBus.emit("order.placed", { order_id: order.id, email: order.email, total: order.total }).catch(() => undefined)
       step("emit-order-placed")
       return placed
@@ -204,6 +248,7 @@ export class OrderService {
 
   async cancel(id: string): Promise<void> {
     await pool.query(`UPDATE "order" SET status='canceled', canceled_at=NOW() WHERE id=$1`, [id])
+    await ebookService.revokeForOrder(id, "Đơn hàng đã bị hủy")
     const o = await pool.query(`SELECT email, total FROM "order" WHERE id=$1`, [id])
     await eventBus.emit("order.canceled", { order_id: id, email: o.rows[0]?.email }).catch(() => undefined)
   }

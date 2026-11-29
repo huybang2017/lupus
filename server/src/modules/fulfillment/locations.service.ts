@@ -12,7 +12,10 @@ const bad = (message: string, statusCode = 400): never => {
 }
 const notFound = (message: string): never => bad(message, 404)
 
-export const PROVIDERS = [{ id: "manual", is_enabled: true }]
+export const PROVIDERS = [
+  { id: "manual", is_enabled: true },
+  { id: "ghn", is_enabled: true },
+]
 
 /** Fulfillment options each provider can serve (`GET /admin/fulfillment-providers/:id/options`). */
 const PROVIDER_OPTIONS: Record<string, { id: string; name: string; is_return?: boolean }[]> = {
@@ -20,9 +23,10 @@ const PROVIDER_OPTIONS: Record<string, { id: string; name: string; is_return?: b
     { id: "manual-fulfillment", name: "Manual Fulfillment" },
     { id: "manual-fulfillment-return", name: "Manual Fulfillment - Return", is_return: true },
   ],
+  ghn: [{ id: "ghn-standard", name: "GHN - Giao hàng tiêu chuẩn" }],
 }
 /** A provider that can calculate its own prices; `manual` cannot. */
-const CALCULATING_PROVIDERS = new Set<string>()
+const CALCULATING_PROVIDERS = new Set<string>(["ghn"])
 
 export interface AddressInput {
   address_1?: string | null

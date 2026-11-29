@@ -176,7 +176,7 @@ export class ProductService {
       pool.query(`SELECT id, product_id, url, rank FROM product_image WHERE product_id = ANY($1) AND deleted_at IS NULL ORDER BY rank`, [ids]),
     ])
     const variantIds = variantRes.rows.map((v: any) => v.id)
-    const [priceRes, optValRes] = await Promise.all([
+    const [priceRes, optValRes, ebookRes] = await Promise.all([
       variantIds.length
         ? pool.query(
             `SELECT v.id AS variant_id, p.currency_code, p.amount
@@ -192,6 +192,15 @@ export class ProductService {
              FROM product_variant_option_value pvov
              JOIN product_option_value ov ON ov.id = pvov.option_value_id
              WHERE pvov.variant_id = ANY($1)`,
+            [variantIds]
+          )
+        : Promise.resolve({ rows: [] as any[] }),
+      variantIds.length
+        ? pool.query(
+            `SELECT variant_id, array_agg(format ORDER BY format) AS formats
+             FROM ebook_asset
+             WHERE variant_id = ANY($1) AND is_active=TRUE AND deleted_at IS NULL
+             GROUP BY variant_id`,
             [variantIds]
           )
         : Promise.resolve({ rows: [] as any[] }),
@@ -219,6 +228,8 @@ export class ProductService {
       optsBy[r.variant_id] = optsBy[r.variant_id] ?? []
       optsBy[r.variant_id].push({ option_id: r.option_id, value: r.value })
     }
+    const ebookFormatsBy: Record<string, string[]> = {}
+    for (const r of ebookRes.rows) ebookFormatsBy[r.variant_id] = r.formats ?? []
     const variantsByProduct: Record<string, any[]> = {}
     for (const v of variantRes.rows) {
       variantsByProduct[v.product_id] = variantsByProduct[v.product_id] ?? []
@@ -231,6 +242,11 @@ export class ProductService {
         allow_backorder: v.allow_backorder,
         inventory_quantity: inventoryByVariant[v.id],
         thumbnail: v.thumbnail,
+        metadata: {
+          ...(v.metadata ?? {}),
+          ebook_available: !!ebookFormatsBy[v.id],
+          ebook_formats: ebookFormatsBy[v.id] ?? [],
+        },
         prices: pricesBy[v.id] ?? [],
         options: optsBy[v.id] ?? [],
       })

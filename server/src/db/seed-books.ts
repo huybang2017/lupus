@@ -50,6 +50,7 @@ const COLLECTIONS = [
   { title: "Bán chạy nhất", handle: "best-sellers" },
   { title: "Mới phát hành", handle: "new-arrivals" },
   { title: "Chọn lọc của cửa hàng", handle: "staff-picks" },
+  { title: "Tủ sách Giáng Sinh", handle: "christmas-classics" },
 ]
 
 const FORMAT = "Định dạng"
@@ -84,6 +85,90 @@ type Book = {
 }
 
 const BOOKS: Book[] = [
+  {
+    handle: "a-christmas-carol",
+    title: "A Christmas Carol",
+    subtitle: "Khúc ca Giáng Sinh về lòng nhân ái và cơ hội đổi thay",
+    author: "Charles Dickens",
+    publisher: "Dover Publications",
+    year: 1991,
+    pages: 68,
+    isbn: "9780486268651",
+    category: "fiction-classic",
+    collection: "christmas-classics",
+    tags: ["christmas", "classic"],
+    description: [
+      "Ebenezer Scrooge khép lòng trước niềm vui và sự sẻ chia, cho đến khi ba vị hồn ma đưa ông qua những mùa Giáng Sinh của quá khứ, hiện tại và tương lai.",
+      "Một câu chuyện kinh điển, ngắn gọn nhưng giàu sức lay động về lòng trắc ẩn, sự hào phóng và khả năng bắt đầu lại.",
+    ],
+    variants: [
+      { format: HARDCOVER, sku: "LUP-XMAS-CAROL-HC", usd: 16.99, vnd: 329000, weight: 0.5, stock: 28 },
+      { format: PAPERBACK, sku: "LUP-XMAS-CAROL-PB", usd: 8.99, vnd: 169000, weight: 0.25, stock: 86 },
+    ],
+  },
+  {
+    handle: "the-nutcracker",
+    title: "The Nutcracker",
+    subtitle: "Cuộc phiêu lưu kỳ ảo của Clara trong đêm Giáng Sinh",
+    author: "E. T. A. Hoffmann",
+    publisher: "Random House Books for Young Readers",
+    year: 1988,
+    pages: 102,
+    isbn: "9780394820187",
+    category: "children",
+    collection: "christmas-classics",
+    tags: ["christmas", "classic"],
+    description: [
+      "Một món quà hình chú lính bẻ hạt mở ra thế giới kỳ diệu, nơi đồ chơi sống dậy, đội quân chuột xuất hiện và lòng dũng cảm phá tan lời nguyền.",
+      "Tác phẩm thiếu nhi kinh điển đã truyền cảm hứng cho vở ballet Giáng Sinh được yêu mến trên khắp thế giới.",
+    ],
+    variants: [
+      { format: HARDCOVER, sku: "LUP-XMAS-NUT-HC", usd: 18.99, vnd: 369000, weight: 0.65, stock: 24 },
+      { format: PAPERBACK, sku: "LUP-XMAS-NUT-PB", usd: 10.99, vnd: 209000, weight: 0.3, stock: 72 },
+    ],
+  },
+  {
+    handle: "the-gift-of-the-magi",
+    title: "The Gift of the Magi",
+    subtitle: "Món quà quý nhất không nằm trong lớp giấy gói",
+    author: "O. Henry",
+    publisher: "Simon & Schuster Children's Publishing",
+    year: 2006,
+    pages: 32,
+    isbn: "9781416935865",
+    category: "fiction-classic",
+    collection: "christmas-classics",
+    tags: ["christmas", "classic"],
+    description: [
+      "Della và Jim đều âm thầm từ bỏ món đồ quý giá nhất của mình để mua quà Giáng Sinh cho người kia.",
+      "Truyện ngắn dịu dàng của O. Henry nhắc rằng tình yêu và sự hy sinh mới là những món quà không thể định giá.",
+    ],
+    variants: [
+      { format: HARDCOVER, sku: "LUP-XMAS-MAGI-HC", usd: 15.99, vnd: 309000, weight: 0.4, stock: 31 },
+      { format: PAPERBACK, sku: "LUP-XMAS-MAGI-PB", usd: 8.49, vnd: 159000, weight: 0.2, stock: 93 },
+    ],
+  },
+  {
+    handle: "little-women",
+    title: "Little Women",
+    subtitle: "Bốn chị em nhà March và những mùa đông đầy yêu thương",
+    author: "Louisa May Alcott",
+    publisher: "Vintage Books",
+    year: 2008,
+    pages: 527,
+    isbn: "9780099511496",
+    category: "fiction-classic",
+    collection: "christmas-classics",
+    tags: ["christmas", "classic"],
+    description: [
+      "Meg, Jo, Beth và Amy lớn lên trong một gia đình không giàu có nhưng luôn đầy ắp tiếng cười, nghị lực và tình thương.",
+      "Mở đầu vào mùa Giáng Sinh, tiểu thuyết của Louisa May Alcott là lựa chọn ấm áp về gia đình, trưởng thành và lòng tử tế.",
+    ],
+    variants: [
+      { format: HARDCOVER, sku: "LUP-XMAS-WOMEN-HC", usd: 21.99, vnd: 429000, weight: 0.9, stock: 22 },
+      { format: PAPERBACK, sku: "LUP-XMAS-WOMEN-PB", usd: 13.49, vnd: 259000, weight: 0.55, stock: 68 },
+    ],
+  },
   {
     handle: "dune",
     title: "Dune",

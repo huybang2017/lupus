@@ -62,23 +62,59 @@ const updatePromotionSchema = z.object({
 const bad = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode })
 
 export class PromotionService {
-  async applyCode(cartId: string, code: string): Promise<void> {
+  private async cartContext(cartId: string): Promise<CartContext> {
+    const { rows } = await pool.query(
+      `SELECT customer_id, currency_code, region_id, sales_channel_id
+       FROM cart WHERE id = $1 AND completed_at IS NULL`,
+      [cartId]
+    )
+    if (!rows[0]) throw bad("Cart not found", 404)
+    return rows[0]
+  }
+
+  private async campaignIsAvailable(promo: any): Promise<boolean> {
+    if (!promo.campaign_id) return true
+    const { rows } = await pool.query(
+      `SELECT starts_at, ends_at, usage_limit, usage_count, budget_limit, budget_used
+       FROM campaign WHERE id = $1 AND deleted_at IS NULL`,
+      [promo.campaign_id]
+    )
+    const campaign = rows[0]
+    if (!campaign) return false
+    const now = new Date()
+    if (campaign.starts_at && new Date(campaign.starts_at) > now) return false
+    if (campaign.ends_at && new Date(campaign.ends_at) < now) return false
+    if (campaign.usage_limit != null && campaign.usage_count >= campaign.usage_limit) return false
+    if (campaign.budget_limit != null && campaign.budget_used >= campaign.budget_limit) return false
+    return true
+  }
+
+  private async eligibleCode(cartId: string, code: string): Promise<any> {
     const normalized = code.toLowerCase().trim()
     const { rows } = await pool.query(
       `SELECT * FROM promotion WHERE LOWER(code)=$1 AND deleted_at IS NULL`,
       [normalized]
     )
     const promo = rows[0]
-    if (!promo || promo.status !== "active") {
-      throw bad("Invalid promotion code")
+    if (!promo || promo.status !== "active" || promo.is_automatic) {
+      throw bad("Mã khuyến mãi không hợp lệ")
     }
-    const now = new Date()
-    if ((promo.starts_at && new Date(promo.starts_at) > now) || (promo.ends_at && new Date(promo.ends_at) < now)) {
-      throw bad("Promotion is not active")
+    const cart = await this.cartContext(cartId)
+    if (!(await this.checkEligible(cartId, promo, cart))) {
+      throw bad("Mã khuyến mãi chưa đủ điều kiện áp dụng")
     }
-    if (promo.usage_limit != null && promo.usage_count >= promo.usage_limit) {
-      throw bad("Promotion usage limit reached")
+    if (!(await this.campaignIsAvailable(promo))) {
+      throw bad("Chiến dịch của mã khuyến mãi không còn hiệu lực")
     }
+    return promo
+  }
+
+  async validateCode(cartId: string, code: string): Promise<void> {
+    await this.eligibleCode(cartId, code)
+  }
+
+  async applyCode(cartId: string, code: string): Promise<void> {
+    const promo = await this.eligibleCode(cartId, code)
     await pool.query(
       `INSERT INTO cart_promotion (cart_id, promotion_id, code) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
       [cartId, promo.id, promo.code]
@@ -91,6 +127,49 @@ export class PromotionService {
     await this.recompute(cartId)
   }
 
+  /** Public codes shown by the storefront. They always come from Admin Promotions
+   * and must belong to a campaign that is running and still has capacity. */
+  async listAvailableCodes(cartId?: string): Promise<any[]> {
+    const { rows } = await pool.query(
+      `SELECT p.*, c.name AS campaign_name, c.currency_code AS campaign_currency
+       FROM promotion p
+       JOIN campaign c ON c.id = p.campaign_id AND c.deleted_at IS NULL
+       WHERE p.deleted_at IS NULL
+         AND p.status = 'active'
+         AND p.is_automatic = FALSE
+         AND NULLIF(TRIM(p.code), '') IS NOT NULL
+         AND (p.starts_at IS NULL OR p.starts_at <= NOW())
+         AND (p.ends_at IS NULL OR p.ends_at >= NOW())
+         AND (p.usage_limit IS NULL OR p.usage_count < p.usage_limit)
+         AND (c.starts_at IS NULL OR c.starts_at <= NOW())
+         AND (c.ends_at IS NULL OR c.ends_at >= NOW())
+         AND (c.usage_limit IS NULL OR c.usage_count < c.usage_limit)
+         AND (c.budget_limit IS NULL OR c.budget_used < c.budget_limit)
+       ORDER BY c.starts_at DESC NULLS LAST, p.created_at DESC`
+    )
+    let available = rows
+    if (cartId) {
+      const cart = await this.cartContext(cartId)
+      const checks = await Promise.all(
+        rows.map(async (promo) => ({ promo, eligible: await this.checkEligible(cartId, promo, cart) }))
+      )
+      available = checks.filter((item) => item.eligible).map((item) => item.promo)
+    }
+    return available.map((promo) => ({
+      id: promo.id,
+      code: promo.code,
+      campaign: { id: promo.campaign_id, name: promo.campaign_name },
+      application_method: {
+        type: promo.application_type,
+        target_type: promo.application_target,
+        value: promo.application_value == null ? null : Number(promo.application_value),
+        currency_code: promo.application_currency ?? promo.campaign_currency ?? null,
+        buy_rules_min_quantity: promo.buy_min_quantity ?? null,
+        apply_to_quantity: promo.application_apply_to_quantity ?? null,
+      },
+    }))
+  }
+
   /** Recompute adjustments for all promos on cart — mirrors update-cart-promotions workflow.
    * Includes automatic promotions (is_automatic, no code needed), campaign budget
    * enforcement (usage + spend caps), and eligibility rules. */
@@ -98,18 +177,14 @@ export class PromotionService {
     await pool.query(`DELETE FROM line_item_adjustment WHERE cart_id=$1`, [cartId])
     await pool.query(`DELETE FROM shipping_method_adjustment WHERE cart_id=$1`, [cartId])
     // auto-attach active automatic promotions whose window/campaign/rules pass
-    const cartRes = await pool.query(
-      `SELECT customer_id, currency_code, region_id, sales_channel_id FROM cart WHERE id = $1`,
-      [cartId]
-    )
-    const cart: CartContext = cartRes.rows[0] ?? {}
+    const cart = await this.cartContext(cartId)
     const autoPromos = await pool.query(
       `SELECT p.* FROM promotion p WHERE p.is_automatic = TRUE AND p.deleted_at IS NULL AND p.status = 'active'
        AND NOT EXISTS (SELECT 1 FROM cart_promotion cp WHERE cp.cart_id = $1 AND cp.promotion_id = p.id)`,
       [cartId]
     )
     for (const ap of autoPromos.rows) {
-      if (await this.checkEligible(cartId, ap, cart)) {
+      if ((await this.checkEligible(cartId, ap, cart)) && (await this.campaignIsAvailable(ap))) {
         await pool.query(`INSERT INTO cart_promotion (cart_id, promotion_id, code) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [cartId, ap.id, ap.code])
       }
     }
@@ -123,14 +198,7 @@ export class PromotionService {
       if (!(await this.checkEligible(cartId, promo, cart))) {
         continue
       }
-      if (promo.campaign_id) {
-        const camp = await pool.query(`SELECT * FROM campaign WHERE id = $1 AND deleted_at IS NULL`, [promo.campaign_id])
-        const c = camp.rows[0]
-        if (!c) continue
-        const now = new Date()
-        if ((c.starts_at && new Date(c.starts_at) > now) || (c.ends_at && new Date(c.ends_at) < now)) continue
-        if (c.usage_limit != null && c.usage_count >= c.usage_limit) continue
-      }
+      if (!(await this.campaignIsAvailable(promo))) continue
       if (promo.application_target === "shipping_methods") {
         await this.applyShipping(cartId, promo)
         continue
@@ -692,7 +760,7 @@ export class PromotionService {
       params.push(v)
       sets.push(`${col} = $${params.length}`)
     }
-    if (body.code !== undefined) set("code", body.code.toLowerCase())
+    if (body.code !== undefined) set("code", body.code.trim().toUpperCase())
     if (body.status !== undefined) set("status", body.status)
     if (body.is_automatic !== undefined) set("is_automatic", body.is_automatic)
     if (body.is_tax_inclusive !== undefined) set("is_tax_inclusive", body.is_tax_inclusive && !isBuyGet && next.type === "fixed")

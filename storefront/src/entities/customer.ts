@@ -50,7 +50,10 @@ export const retrieveCustomer = async (): Promise<HttpTypes.StoreCustomer | null
 }
 
 export const updateCustomer = async (body: HttpTypes.StoreUpdateCustomer) => {
-  const { customer } = await apiFetch<{ customer: HttpTypes.StoreCustomer }>("/store/customers/me", { method: "POST", body })
+  const { customer, token } = await apiFetch<{ customer: HttpTypes.StoreCustomer; token?: string }>("/store/customers/me", { method: "POST", body })
+  if (token) {
+    setAuthToken(token)
+  }
   await retrieveCustomer()
   return customer
 }

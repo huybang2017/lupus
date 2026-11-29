@@ -105,25 +105,40 @@ export const stripePaymentProvider = {
 }
 
 // ---- SendGrid (ref providers/notification-sendgrid sendgrid.ts) ----
-export async function sendEmail(to: string, subject: string, html: string) {
+export async function sendEmail(to: string, subject: string, html: string, metadata: Record<string, unknown> = {}) {
   const key = process.env.SENDGRID_API_KEY
   const from = process.env.SENDGRID_FROM ?? "no-reply@example.com"
-  await pool.query(`INSERT INTO notification (to_address, channel, template, data, status) VALUES ($1,'email',$2,$3,'sent')`, [
+  const notification = await pool.query(
+    `INSERT INTO notification (to_address, channel, template, data, provider_id, status)
+     VALUES ($1,'email',$2,$3,$4,'pending') RETURNING id`, [
     to,
     subject,
-    JSON.stringify({ html }),
+    JSON.stringify({ html, ...metadata }),
+    key ? "sendgrid" : "log",
   ])
+  const notificationId = notification.rows[0].id as string
   if (!key) {
     console.log(`[sendgrid:log-fallback] to=${to} subject=${subject}`)
+    await pool.query(`UPDATE notification SET status='sent' WHERE id=$1`, [notificationId])
     return
   }
-  const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ personalizations: [{ to: [{ email: to }] }], from: { email: from }, subject, content: [{ type: "text/html", value: html }] }),
-  })
-  if (!res.ok) {
-    throw Object.assign(new Error(`SendGrid error: ${await res.text()}`), { statusCode: 502 })
+  try {
+    const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ personalizations: [{ to: [{ email: to }] }], from: { email: from }, subject, content: [{ type: "text/html", value: html }] }),
+    })
+    if (!res.ok) {
+      throw Object.assign(new Error(`SendGrid error: ${await res.text()}`), { statusCode: 502 })
+    }
+    await pool.query(`UPDATE notification SET status='sent' WHERE id=$1`, [notificationId])
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    await pool.query(
+      `UPDATE notification SET status='failed', data=COALESCE(data,'{}'::jsonb) || $2::jsonb WHERE id=$1`,
+      [notificationId, JSON.stringify({ error: message.slice(0, 1000) })]
+    ).catch(() => undefined)
+    throw error
   }
 }
 

@@ -8,6 +8,19 @@ import { storeService } from "./store.service"
 // Admin store endpoints: the single store the dashboard manages plus the Lupus `/admin/stores` shapes.
 export const storeAdminRouter = Router()
 
+storeAdminRouter.get("/store/theme", async (_req, res, next) => {
+  try {
+    const store = await storeService.retrieve(await storeService.firstId())
+    res.json({
+      theme: {
+        christmas_enabled: store.metadata?.christmas_theme_enabled === true,
+      },
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
 const body = z.object({
   name: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).nullish(),

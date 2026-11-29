@@ -41,7 +41,9 @@ export function getProductPrice({ product, variantId }: { product: HttpTypes.Sto
     throw new Error("Thiếu thông tin sách để tính giá.")
   }
 
-  const visibleVariants = product.variants?.filter((variant) => !isElectronicBookVariant(variant)) ?? []
+  const visibleVariants = product.variants?.filter(
+    (variant) => !isElectronicBookVariant(variant) || variant.metadata?.ebook_available
+  ) ?? []
 
   const cheapestPrice = () => {
     if (!visibleVariants.length) {

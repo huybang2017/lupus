@@ -1,5 +1,6 @@
 import LocalizedClientLink from "@/widgets/common/localized-client-link"
-import { ArrowRight, BookOpen, ShieldCheck, Truck } from "lucide-react"
+import { ArrowRight, BookOpen, Gift, ShieldCheck, Snowflake, Truck } from "lucide-react"
+import { useSeasonalTheme } from "@/providers/seasonal-theme-provider"
 
 const featuredCovers = [
   {
@@ -19,7 +20,65 @@ const featuredCovers = [
   },
 ]
 
+function ChristmasHero() {
+  return (
+    <section className="relative isolate overflow-hidden bg-[#102b20] text-white">
+      <img
+        src="/images/christmas-books-hero.png"
+        alt=""
+        width={1894}
+        height={830}
+        className="absolute inset-0 h-full w-full object-cover object-[68%_center] sm:object-center"
+        fetchPriority="high"
+      />
+      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,31,22,0.98)_0%,rgba(8,31,22,0.90)_38%,rgba(8,31,22,0.25)_72%,rgba(8,31,22,0.08)_100%)]" aria-hidden="true" />
+      <div className="absolute inset-x-0 top-0 h-1 bg-[linear-gradient(90deg,#d2ad5d,#f5e5b4,#8b2635,#d2ad5d)]" aria-hidden="true" />
+      <div className="content-container relative flex min-h-[620px] items-center py-20 lg:min-h-[680px]">
+        <div className="max-w-2xl">
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d7bb72]/45 bg-[#f7edcf]/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#f7e7b9] backdrop-blur">
+            <Snowflake size={15} aria-hidden="true" />
+            Mùa đọc an lành · Giáng Sinh
+          </div>
+          <h1 className="font-display text-[clamp(3.15rem,7vw,6.7rem)] font-semibold leading-[0.96] tracking-[-0.055em] text-[#fffaf0]">
+            Gói một mùa ấm áp
+            <span className="block italic text-[#e2bd68]">vào từng trang sách.</span>
+          </h1>
+          <p className="mt-7 max-w-xl text-base leading-8 text-[#fff9e9]/75 sm:text-lg">
+            Những câu chuyện kinh điển của mùa lễ hội, được tuyển chọn để bạn đọc bên một tách trà ấm hoặc trao tặng người thương.
+          </p>
+          <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+            <a
+              href="#tu-sach-giang-sinh"
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#9b2f3f] px-6 py-3 text-sm font-semibold text-white shadow-[0_18px_45px_-22px_rgba(0,0,0,0.7)] transition-[background-color,box-shadow,transform] hover:-translate-y-0.5 hover:bg-[#b43b4d]"
+            >
+              Khám phá tủ sách Giáng Sinh
+              <ArrowRight size={17} aria-hidden="true" />
+            </a>
+            <LocalizedClientLink
+              href="/store"
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-[#f3dfaa]/35 bg-[#fff9e9]/10 px-6 py-3 text-sm font-semibold text-[#fff9e9] backdrop-blur transition-colors hover:border-[#f3dfaa]/70 hover:bg-[#fff9e9]/15"
+            >
+              <Gift size={16} aria-hidden="true" />
+              Chọn quà tặng sách
+            </LocalizedClientLink>
+          </div>
+          <div className="mt-10 flex flex-wrap gap-x-7 gap-y-3 text-xs font-medium text-[#fff9e9]/65 sm:text-sm">
+            <span className="inline-flex items-center gap-2"><Gift size={16} className="text-[#e2bd68]" aria-hidden="true" />Gói quà chỉn chu</span>
+            <span className="inline-flex items-center gap-2"><Truck size={16} className="text-[#e2bd68]" aria-hidden="true" />Giao hàng toàn quốc</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 const Hero = () => {
+  const { christmasEnabled } = useSeasonalTheme()
+
+  if (christmasEnabled) {
+    return <ChristmasHero />
+  }
+
   return (
     <section className="relative overflow-hidden bg-brand-cream">
       <div className="absolute -left-32 top-20 h-72 w-72 rounded-full bg-brand-gold/20 blur-3xl" aria-hidden="true" />

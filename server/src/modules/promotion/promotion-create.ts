@@ -121,7 +121,7 @@ export async function createPromotionFromWizard(raw: unknown): Promise<any> {
                               application_apply_to_quantity, buy_min_quantity, usage_limit)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
       [
-        input.code.toLowerCase(),
+        input.code.trim().toUpperCase(),
         input.status,
         input.is_automatic,
         input.is_tax_inclusive,

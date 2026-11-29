@@ -11,8 +11,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import ProductPrice from "@/widgets/products/product-price"
 import MobileActions from "@/widgets/products/product-mobile-actions"
 import { useRouter } from "@/shared/navigation/router"
-import { Minus, PackageCheck, Plus } from "lucide-react"
-import { isElectronicBookValue, isElectronicBookVariant } from "@/shared/utils/book-format"
+import { BookOpen, Minus, PackageCheck, Plus } from "lucide-react"
+import { isElectronicBookVariant } from "@/shared/utils/book-format"
 
 type ProductActionsProps = {
   product: HttpTypes.StoreProduct
@@ -40,7 +40,7 @@ export default function ProductActions({
   const [options, setOptions] = useState<Record<string, string | undefined>>(() => {
     const variantId = searchParams.get("v_id")
     const linkedVariant = product.variants?.find(
-      (variant) => variant.id === variantId && !isElectronicBookVariant(variant)
+      (variant) => variant.id === variantId && (!isElectronicBookVariant(variant) || variant.metadata?.ebook_available)
     )
     return linkedVariant ? optionsAsKeymap(linkedVariant.options) ?? {} : {}
   })
@@ -49,7 +49,7 @@ export default function ProductActions({
   const [addError, setAddError] = useState<string | null>(null)
   const countryCode = useParams().countryCode as string
   const visibleVariants = useMemo(
-    () => (product.variants ?? []).filter((variant) => !isElectronicBookVariant(variant)),
+    () => (product.variants ?? []).filter((variant) => !isElectronicBookVariant(variant) || variant.metadata?.ebook_available),
     [product.variants]
   )
   const visibleProduct = useMemo<HttpTypes.StoreProduct>(
@@ -58,7 +58,11 @@ export default function ProductActions({
       variants: visibleVariants,
       options: product.options?.map((option) => ({
         ...option,
-        values: option.values?.filter((value) => !isElectronicBookValue(value.value)),
+        values: option.values?.filter((value) =>
+          visibleVariants.some((variant) =>
+            variant.options?.some((variantOption) => variantOption.option_id === option.id && variantOption.value === value.value)
+          )
+        ),
       })),
     }),
     [product, visibleVariants]
@@ -172,6 +176,8 @@ export default function ProductActions({
     return Math.max(0, Math.floor(Number(selectedVariant.inventory_quantity ?? 0)))
   }, [selectedVariant])
 
+  const isEbook = !!selectedVariant && isElectronicBookVariant(selectedVariant)
+
   useEffect(() => {
     setQuantity(1)
     setAddError(null)
@@ -197,7 +203,7 @@ export default function ProductActions({
     try {
       await addToCart({
         variantId: selectedVariant.id,
-        quantity,
+        quantity: isEbook ? 1 : quantity,
         countryCode,
       })
     } catch (error) {
@@ -237,6 +243,19 @@ export default function ProductActions({
 
         {selectedVariant ? (
           <div className="rounded-2xl border border-brand-sand/80 bg-brand-cream/55 p-4">
+            {isEbook ? (
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-forest text-white">
+                  <BookOpen size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-brand-forest">Sách điện tử · không giới hạn tồn kho</p>
+                  <p className="mt-1 text-xs leading-5 text-brand-ink/60">
+                    1 bản quyền số cho tài khoản. Tải PDF hoặc EPUB ngay sau khi thanh toán được xác nhận.
+                  </p>
+                </div>
+              </div>
+            ) : (
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className="text-sm font-semibold text-brand-forest">Số lượng</p>
@@ -284,6 +303,7 @@ export default function ProductActions({
                 </button>
               </div>
             </div>
+            )}
             <p className="mt-3 border-t border-brand-sand/70 pt-3 text-xs text-brand-ink/55">
               Đã chọn: <span className="font-semibold text-brand-ink">{selectedVariant.title}</span>
               {selectedVariant.sku ? ` · ${selectedVariant.sku}` : ""}
@@ -319,6 +339,8 @@ export default function ProductActions({
             ? "Chọn đủ phiên bản sách"
             : !inStock || !isValidVariant
             ? "Tạm hết hàng"
+            : isEbook
+            ? "Thêm e-book vào giỏ"
             : `Thêm ${quantity} vào giỏ sách`}
         </Button>
         <MobileActions

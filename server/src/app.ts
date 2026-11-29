@@ -39,6 +39,7 @@ import { taxAdminRouter } from "./modules/tax/tax-admin.routes"
 import { workflowExecutionsRouter } from "./modules/platform/workflow-executions"
 import { publishableKey } from "./modules/platform/publishable-key"
 import { productTaxonomyRouter } from "./modules/catalog/product-taxonomy.routes"
+import { ebookRouter } from "./modules/ebook/ebook.routes"
 
 export function buildApp() {
   const app = express()
@@ -77,6 +78,7 @@ export function buildApp() {
 
   // Module routers (each module owns its tables + service + routes, no DI container):
   app.use(productRouter)
+  app.use(ebookRouter)
   app.use(authRouter)
   app.use(lupusAuthRouter)
   app.use(customerRouter)

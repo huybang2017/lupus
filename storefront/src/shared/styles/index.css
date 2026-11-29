@@ -18,6 +18,11 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes christmas-snowfall {
+  from { transform: translate3d(0, -10vh, 0); }
+  to { transform: translate3d(2vw, 110vh, 0); }
+}
+
 @layer base {
   :root {
     color: #1f2924;
@@ -33,6 +38,10 @@
   body {
     @apply min-h-screen bg-brand-cream font-sans text-brand-ink antialiased;
     margin: 0;
+  }
+
+  .theme-christmas body {
+    background: #f4efe4;
   }
 
   ::selection {
@@ -58,6 +67,46 @@
       scroll-behavior: auto !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+.christmas-announcement {
+  color: #f7e7b9;
+  background:
+    linear-gradient(90deg, rgba(215, 185, 107, 0.08), transparent 25%, rgba(215, 185, 107, 0.08) 50%, transparent 75%),
+    #7f2635;
+}
+
+.christmas-snow,
+.christmas-snow::before {
+  position: fixed;
+  inset: -12vh 0 auto;
+  z-index: 45;
+  height: 12px;
+  pointer-events: none;
+  content: "";
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.75) 0 1.5px, transparent 1.7px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.55) 0 1px, transparent 1.2px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.65) 0 2px, transparent 2.2px);
+  background-position: 7vw 0, 37vw 2px, 78vw 5px;
+  background-size: 23vw 12px, 31vw 12px, 41vw 12px;
+  animation: christmas-snowfall 11s linear infinite;
+  opacity: 0.6;
+}
+
+.christmas-snow::before {
+  inset: 0;
+  animation-duration: 17s;
+  animation-delay: -6s;
+  opacity: 0.45;
+  transform: translateX(-9vw);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snow,
+  .christmas-snow::before {
+    display: none;
   }
 }
 

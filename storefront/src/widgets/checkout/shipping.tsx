@@ -34,8 +34,12 @@ function formatAddress(address: HttpTypes.StoreCartAddress) {
     ret += `, ${address.address_2}`
   }
 
-  if (address.postal_code) {
-    ret += `, ${address.postal_code} ${address.city}`
+  if (address.city) {
+    ret += `, ${address.city}`
+  }
+
+  if (address.province) {
+    ret += `, ${address.province}`
   }
 
   if (address.country_code) {
@@ -82,25 +86,40 @@ const Shipping: React.FC<ShippingProps> = ({
     setIsLoadingPrices(true)
 
     if (_shippingMethods?.length) {
+      const pricesMap: Record<string, number> = {}
       const promises = _shippingMethods
         .filter((sm) => sm.price_type === "calculated")
+        .filter((sm) => {
+          const inlineAmount = sm.calculated_price?.calculated_amount ?? sm.amount
+          if (typeof inlineAmount === "number") {
+            pricesMap[sm.id] = inlineAmount
+            return false
+          }
+          return true
+        })
         .map((sm) => calculatePriceForShippingOption(sm.id, cart.id))
 
+      setCalculatedPricesMap(pricesMap)
       if (promises.length) {
         Promise.allSettled(promises).then((res) => {
-          const pricesMap: Record<string, number> = {}
+          const resolvedPrices = { ...pricesMap }
           res
             .filter((r) => r.status === "fulfilled")
             .forEach((p) => {
               if (p.value?.id) {
-                pricesMap[p.value.id] = p.value.amount ?? 0
+                resolvedPrices[p.value.id] = p.value.amount ?? 0
               }
             })
 
-          setCalculatedPricesMap(pricesMap)
+          setCalculatedPricesMap(resolvedPrices)
           setIsLoadingPrices(false)
         })
+      } else {
+        setIsLoadingPrices(false)
       }
+    } else {
+      setCalculatedPricesMap({})
+      setIsLoadingPrices(false)
     }
 
     if (_pickupMethods?.find((m) => m.id === shippingMethodId)) {
@@ -170,7 +189,6 @@ const Shipping: React.FC<ShippingProps> = ({
         </Heading>
         {!isOpen &&
           cart?.shipping_address &&
-          cart?.billing_address &&
           cart?.email && (
             <Text>
               <button
@@ -273,8 +291,13 @@ const Shipping: React.FC<ShippingProps> = ({
                           <LupusRadio
                             checked={option.id === shippingMethodId}
                           />
-                          <span className="text-base-regular">
-                            {option.name}
+                          <span className="flex flex-col">
+                            <span className="text-base-regular">{option.name}</span>
+                            {option.price_type === "calculated" ? (
+                              <span className="mt-1 text-xs text-brand-ink/55">
+                                Cước GHN theo địa chỉ và khối lượng đơn hàng
+                              </span>
+                            ) : null}
                           </span>
                         </div>
                         <span className="justify-self-end text-ui-fg-base">
@@ -283,7 +306,7 @@ const Shipping: React.FC<ShippingProps> = ({
                               amount: option.amount!,
                               currency_code: cart?.currency_code,
                             })
-                          ) : calculatedPricesMap[option.id] ? (
+                          ) : typeof calculatedPricesMap[option.id] === "number" ? (
                             convertToLocale({
                               amount: calculatedPricesMap[option.id],
                               currency_code: cart?.currency_code,

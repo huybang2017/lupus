@@ -1,5 +1,6 @@
 import { pool } from "../../db"
 import { eventBus } from "../infra/platform-infra.service"
+import { ebookService } from "../ebook/ebook.service"
 
 // Port of Lupus manual payment flow (payment collection authorize/capture/refund).
 // Lupus supports pluggable providers + sessions + webhooks; lupus uses provider='manual'
@@ -42,6 +43,7 @@ export class PaymentService {
     await pool.query(`UPDATE payment SET status='captured', updated_at=NOW() WHERE payment_collection_id=$1 AND status='authorized'`, [collectionId])
     await pool.query(`UPDATE "order" SET status='completed' WHERE payment_collection_id=$1`, [collectionId])
     const ord = await pool.query(`SELECT id, email FROM "order" WHERE payment_collection_id=$1 LIMIT 1`, [collectionId])
+    if (ord.rows[0]?.id) await ebookService.grantForCapturedOrder(ord.rows[0].id)
     await eventBus.emit("payment.captured", { payment_collection_id: collectionId, order_id: ord.rows[0]?.id, email: ord.rows[0]?.email }).catch(() => undefined)
   }
 
@@ -84,6 +86,7 @@ export class PaymentService {
       )
     }
     await eventBus.emit("payment.refunded", { payment_collection_id: collectionId, amount: newRefundedAmount }).catch(() => undefined)
+    await ebookService.revokeForFullyRefundedCollection(collectionId)
   }
 }
 

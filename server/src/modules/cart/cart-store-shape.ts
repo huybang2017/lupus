@@ -62,6 +62,7 @@ export async function shapeStoreCart(cart: Row, items: Row[], totals: Row): Prom
     items.length
       ? pool.query(
           `SELECT li.id AS line_id, p.thumbnail AS product_thumbnail, v.thumbnail AS variant_thumbnail, p.handle, p.subtitle, p.description, v.id AS vid, v.sku,
+                  EXISTS(SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=v.id AND ea.is_active=TRUE AND ea.deleted_at IS NULL) AS is_ebook,
                   COALESCE((SELECT json_agg(json_build_object('option_id', ov.option_id, 'value', ov.value, 'option', json_build_object('id', o.id, 'title', o.title)))
                             FROM product_variant_option_value pvov JOIN product_option_value ov ON ov.id = pvov.option_value_id JOIN product_option o ON o.id = ov.option_id
                             WHERE pvov.variant_id = v.id), '[]') AS options
@@ -97,7 +98,7 @@ export async function shapeStoreCart(cart: Row, items: Row[], totals: Row): Prom
       product_subtitle: info.subtitle ?? null,
       product_description: info.description ?? null,
       thumbnail: info.variant_thumbnail ?? info.product_thumbnail ?? null,
-      requires_shipping: true,
+      requires_shipping: !info.is_ebook,
       compare_at_unit_price: null,
       original_unit_price: unit,
       subtotal,

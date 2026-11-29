@@ -5,7 +5,7 @@ import Input from "@/widgets/common/input"
 
 import AccountInfo from "@/widgets/account/account-info"
 import { HttpTypes } from "@/shared/types/http"
-// import { updateCustomer } from "@/entities/customer"
+import { updateCustomer } from "@/entities/customer"
 
 type MyInformationProps = {
   customer: HttpTypes.StoreCustomer
@@ -14,16 +14,16 @@ type MyInformationProps = {
 const ProfileEmail: React.FC<MyInformationProps> = ({ customer }) => {
   const [successState, setSuccessState] = React.useState(false)
 
-  // TODO: It seems we don't support updating emails now?
-  const updateCustomerEmail = (
+  const updateCustomerEmail = async (
     _currentState: Record<string, unknown>,
-    _formData: FormData
+    formData: FormData
   ) => {
     try {
-      // email: formData.get("email") as string
+      const email = String(formData.get("email") ?? "").trim().toLowerCase()
+      await updateCustomer({ email })
       return { success: true, error: null }
     } catch (error) {
-      return { success: false, error: String(error) }
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
 

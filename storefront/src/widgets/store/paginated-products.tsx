@@ -12,6 +12,7 @@ const PRODUCT_LIMIT = 12
 
 type PaginatedProductsParams = {
   limit: number
+  q?: string
   collection_id?: string[]
   category_id?: string[]
   id?: string[]
@@ -26,6 +27,7 @@ export default function PaginatedProducts({
   productsIds,
   countryCode,
   optionValueIds,
+  query,
   numberOfProducts,
 }: {
   sortBy?: SortOptions
@@ -35,11 +37,13 @@ export default function PaginatedProducts({
   productsIds?: string[]
   countryCode: string
   optionValueIds?: OptionValueIds
+  query?: string
   /** Placeholder count for the loading skeleton */
   numberOfProducts?: number
 }) {
   const queryParams: PaginatedProductsParams = {
     limit: 12,
+    ...(query ? { q: query } : {}),
   }
 
   if (collectionId) {
@@ -76,7 +80,7 @@ export default function PaginatedProducts({
     })
 
     return { region, products, count }
-  }, [page, sortBy, collectionId, categoryIds?.join(","), productsIds?.join(","), countryCode, optionValueIds?.join(",")])
+  }, [page, sortBy, collectionId, categoryIds?.join(","), productsIds?.join(","), countryCode, optionValueIds?.join(","), query])
 
   if (loading) {
     return <SkeletonProductGrid numberOfProducts={numberOfProducts} />

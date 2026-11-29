@@ -1,6 +1,8 @@
 import { Router } from "express"
+import { z } from "zod"
 import { pool } from "../../db"
 import { requireAuth } from "../../middleware/require-auth"
+import { fitLinearRegression } from "./linear-regression"
 
 // GET /admin/dashboard: everything the admin home page shows, computed in one round trip.
 // Sales are counted per currency (the store's default unless ?currency= says otherwise), for the last
@@ -11,6 +13,63 @@ const RANGES = [7, 30, 90]
 const LOW_STOCK_AT = 5
 
 const pct = (cur: number, prev: number) => (prev === 0 ? (cur === 0 ? 0 : null) : Math.round(((cur - prev) / prev) * 1000) / 10)
+
+dashboardRouter.post("/admin/dashboard/forecast", requireAuth, async (req, res, next) => {
+  try {
+    const { currency: askedCurrency, months } = z
+      .object({ currency: z.string().trim().length(3).optional(), months: z.number().int().min(3).max(24).default(12) })
+      .parse(req.body ?? {})
+    const used = await pool.query(
+      `SELECT LOWER(currency_code) AS currency_code, COUNT(*)::int AS c
+       FROM "order" WHERE deleted_at IS NULL AND is_draft_order=FALSE
+       GROUP BY LOWER(currency_code) ORDER BY c DESC`
+    )
+    const storeDefault = await pool.query(`SELECT LOWER(currency_code) AS currency_code FROM store_currency WHERE is_default=TRUE LIMIT 1`)
+    const currencies: string[] = used.rows.map((row: any) => row.currency_code)
+    const asked = askedCurrency?.toLowerCase()
+    const currency = asked && currencies.includes(asked)
+      ? asked
+      : currencies.includes(storeDefault.rows[0]?.currency_code)
+        ? storeDefault.rows[0].currency_code
+        : currencies[0] ?? storeDefault.rows[0]?.currency_code ?? "vnd"
+    const series = await pool.query(
+      `SELECT TO_CHAR(m.month_start, 'YYYY-MM') AS month, COALESCE(SUM(o.total),0)::bigint AS revenue, COUNT(o.id)::int AS orders
+       FROM generate_series(
+         date_trunc('month', NOW()) - (($2::int - 1) * INTERVAL '1 month'),
+         date_trunc('month', NOW()),
+         INTERVAL '1 month'
+       ) AS m(month_start)
+       LEFT JOIN "order" o
+         ON o.created_at >= m.month_start AND o.created_at < m.month_start + INTERVAL '1 month'
+        AND o.deleted_at IS NULL AND o.is_draft_order=FALSE AND o.status <> 'canceled' AND LOWER(o.currency_code)=$1
+       GROUP BY m.month_start ORDER BY m.month_start`,
+      [currency, months]
+    )
+    const points = series.rows.map((row: any) => ({
+      month: String(row.month),
+      revenue: Number(row.revenue),
+      orders: Number(row.orders),
+    }))
+    const model = fitLinearRegression(points.map((point) => point.revenue))
+    const predictedRevenue = Math.max(0, Math.round(model.predict(points.length)))
+    const last = new Date(`${points[points.length - 1].month}-01T00:00:00Z`)
+    last.setUTCMonth(last.getUTCMonth() + 1)
+    res.json({
+      algorithm: "ordinary_least_squares_linear_regression",
+      currency,
+      training_months: months,
+      training_points: points,
+      target_month: last.toISOString().slice(0, 7),
+      predicted_revenue: predictedRevenue,
+      slope_per_month: Math.round(model.slope),
+      intercept: Math.round(model.intercept),
+      r_squared: Math.round(model.rSquared * 10_000) / 10_000,
+      generated_at: new Date().toISOString(),
+    })
+  } catch (e) {
+    next(e)
+  }
+})
 
 dashboardRouter.get("/admin/dashboard", requireAuth, async (req, res, next) => {
   try {

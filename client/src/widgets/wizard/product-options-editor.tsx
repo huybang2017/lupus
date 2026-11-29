@@ -295,20 +295,22 @@ export function ProductOptionsEditor(props: {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <div>
-        <div style={titleStyle}>Product options</div>
-        <div style={hintStyle}>Define the options for the product, e.g. color, size, etc.</div>
+        <div style={titleStyle}>Tùy chọn sản phẩm</div>
+        <div style={hintStyle}>
+          Chọn mẫu đã tạo trong Products → Options, ví dụ Định dạng hoặc Ngôn ngữ.
+        </div>
         <MultiCombobox
           values={options.map((o) => o.name)}
           onChange={setNames}
           suggestions={existing.map((e) => e.title)}
-          placeholder="Select or create options"
+          placeholder="Chọn tùy chọn cho sách"
         />
       </div>
 
       {options.length > 0 ? (
         <div>
-          <div style={titleStyle}>Values</div>
-          <div style={hintStyle}>Select which values to use for each option</div>
+          <div style={titleStyle}>Giá trị áp dụng</div>
+          <div style={hintStyle}>Giữ lại đúng các giá trị mà đầu sách này đang có</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {options.map((o, i) => {
               const known = existing.find((e) => lower(e.title) === lower(o.name));
@@ -326,7 +328,7 @@ export function ProductOptionsEditor(props: {
                     <span>{o.name}</span>
                     {o.values.length === 0 ? (
                       <span style={{ fontWeight: 400, color: "var(--fg-muted)" }}>
-                        No values yet — this option is ignored until you add one
+                        Chưa có giá trị — tùy chọn này sẽ được bỏ qua
                       </span>
                     ) : null}
                   </div>
@@ -336,7 +338,7 @@ export function ProductOptionsEditor(props: {
                       onChange(options.map((x, j) => (j === i ? { ...x, values: v } : x)))
                     }
                     suggestions={known?.values ?? []}
-                    placeholder="Red, Blue, Green"
+                    placeholder="Bìa mềm, Bìa cứng, Sách điện tử"
                   />
                 </div>
               );

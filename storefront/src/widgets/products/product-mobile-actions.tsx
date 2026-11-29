@@ -10,6 +10,7 @@ import { getProductPrice } from "@/shared/utils/get-product-price"
 import OptionSelect from "@/widgets/products/product-option-select"
 import { HttpTypes } from "@/shared/types/http"
 import { isSimpleProduct } from "@/shared/utils/product"
+import { isElectronicBookVariant } from "@/shared/utils/book-format"
 
 type MobileActionsProps = {
   product: HttpTypes.StoreProduct
@@ -131,6 +132,8 @@ const MobileActions: React.FC<MobileActionsProps> = ({
                   ? "Chọn phiên bản"
                   : !inStock
                   ? "Tạm hết hàng"
+                  : isElectronicBookVariant(variant)
+                  ? "Thêm e-book vào giỏ"
                   : `Thêm ${quantity} vào giỏ`}
               </Button>
             </div>

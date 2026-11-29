@@ -28,6 +28,19 @@ interface Dashboard {
   low_stock_items: { id: string; title: string; sku: string | null; available: number }[];
 }
 
+interface RevenueForecast {
+  algorithm: "ordinary_least_squares_linear_regression";
+  currency: string;
+  training_months: number;
+  training_points: { month: string; revenue: number; orders: number }[];
+  target_month: string;
+  predicted_revenue: number;
+  slope_per_month: number;
+  intercept: number;
+  r_squared: number;
+  generated_at: string;
+}
+
 const RANGES = [7, 30, 90];
 const card: React.CSSProperties = { padding: "18px 20px" };
 const muted: React.CSSProperties = { color: "var(--fg-subtle)", fontSize: 12 };
@@ -216,6 +229,33 @@ function WeekdayBars({ days }: { days: Dashboard["weekdays"] }) {
   );
 }
 
+function ForecastBars({ forecast }: { forecast: RevenueForecast }) {
+  const points = [
+    ...forecast.training_points.slice(-11).map((point) => ({ label: point.month.slice(5), value: point.revenue, predicted: false })),
+    { label: forecast.target_month.slice(5), value: forecast.predicted_revenue, predicted: true },
+  ]
+  const max = Math.max(1, ...points.map((point) => point.value))
+  return (
+    <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 150, marginTop: 16 }} aria-label="Monthly revenue training data and next-month prediction">
+      {points.map((point, index) => (
+        <div key={`${point.label}-${index}`} style={{ flex: 1, minWidth: 18, display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }} title={`${point.predicted ? "Prediction" : "Actual"}: ${fmtMoney(point.value, forecast.currency)}`}>
+          <div
+            style={{
+              width: "100%",
+              maxWidth: 34,
+              height: `${Math.max(3, (point.value / max) * 110)}px`,
+              borderRadius: "4px 4px 0 0",
+              background: point.predicted ? "#f59e0b" : "rgba(129,140,248,0.65)",
+              border: point.predicted ? "1px dashed #fbbf24" : "none",
+            }}
+          />
+          <span style={{ fontSize: 10, color: point.predicted ? "#f59e0b" : "var(--fg-subtle)", fontWeight: point.predicted ? 700 : 400 }}>{point.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 const ATTENTION: { key: keyof Dashboard["attention"]; label: string; to: string; tone: "warn" | "info" }[] = [
   { key: "awaiting_payment", label: "Orders awaiting payment", to: "/r/orders?payment_status=not_paid", tone: "warn" },
   { key: "to_fulfill", label: "Orders to fulfill", to: "/r/orders?fulfillment_status=not_fulfilled", tone: "warn" },
@@ -233,6 +273,9 @@ export function DashboardPage() {
   const [metric, setMetric] = useState<"revenue" | "orders">("revenue");
   const [data, setData] = useState<Dashboard | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [forecast, setForecast] = useState<RevenueForecast | null>(null)
+  const [forecastBusy, setForecastBusy] = useState(false)
+  const [forecastErr, setForecastErr] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true;
@@ -252,6 +295,23 @@ export function DashboardPage() {
   const maxChannel = useMemo(() => Math.max(1, ...(data?.channels ?? []).map((c) => c.revenue)), [data]);
   const money = (v: number) => fmtMoney(v, data?.currency);
   const name = user?.email ? user.email.split("@")[0] : "";
+
+  async function runForecast() {
+    if (!data) return
+    setForecastBusy(true)
+    setForecastErr(null)
+    try {
+      const result = await api<RevenueForecast>("/admin/dashboard/forecast", {
+        method: "POST",
+        body: { currency: data.currency, months: 12 },
+      })
+      setForecast(result)
+    } catch (error) {
+      setForecastErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setForecastBusy(false)
+    }
+  }
 
   return (
     <div>
@@ -341,6 +401,32 @@ export function DashboardPage() {
               <div style={{ ...muted, marginTop: 6 }}>Low stock means {data.low_stock_at} or fewer available.</div>
             </section>
           </div>
+
+          <section className="card" style={card}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Machine Learning revenue forecast</h2>
+                <p style={{ ...muted, margin: "3px 0 0" }}>Ordinary least-squares Linear Regression trained on the latest 12 monthly revenue points.</p>
+              </div>
+              <button className="btn btn-secondary" onClick={runForecast} disabled={forecastBusy}>
+                {forecastBusy ? "Running model…" : forecast ? "Run again" : "Run Linear Regression"}
+              </button>
+            </div>
+            {forecastErr ? <div style={{ marginTop: 12 }}><Alert>{forecastErr}</Alert></div> : null}
+            {!forecast && !forecastErr ? <Empty>Run the model to predict next month&apos;s revenue from the store&apos;s historical sales.</Empty> : null}
+            {forecast ? (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 16, marginTop: 18 }}>
+                  <Stat label={`Forecast · ${forecast.target_month}`} value={fmtMoney(forecast.predicted_revenue, forecast.currency)} sub="next month" />
+                  <Stat label="Monthly trend" value={fmtMoney(forecast.slope_per_month, forecast.currency)} sub="regression slope" />
+                  <Stat label="R²" value={forecast.r_squared.toFixed(4)} sub="model fit on training data" />
+                  <Stat label="Training data" value={`${forecast.training_months} months`} sub={forecast.algorithm.replace(/_/g, " ")} />
+                </div>
+                <ForecastBars forecast={forecast} />
+                <div style={{ ...muted, marginTop: 8 }}>Purple bars are actual monthly revenue; the orange bar is the prediction. This is a demo model, so sparse history produces a low-confidence business forecast.</div>
+              </div>
+            ) : null}
+          </section>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(340px,1fr))", gap: 16 }}>
             <section className="card" style={card}>

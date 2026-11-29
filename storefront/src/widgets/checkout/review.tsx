@@ -13,10 +13,10 @@ const Review = ({ cart }: { cart: HttpTypes.StoreCart }) => {
   const paidByGiftcard = !!(
     (cart as unknown as Record<string, unknown>)?.gift_cards && ((cart as unknown as Record<string, unknown>)?.gift_cards as unknown[])?.length > 0 && cart?.total === 0
   )
+  const requiresShipping = cart.items?.some((item) => item.requires_shipping !== false) ?? true
 
   const previousStepsCompleted =
-    cart.shipping_address &&
-    (cart.shipping_methods?.length ?? 0) > 0 &&
+    (!requiresShipping || (cart.shipping_address && (cart.shipping_methods?.length ?? 0) > 0)) &&
     (cart.payment_collection || paidByGiftcard)
 
   return (
@@ -39,7 +39,9 @@ const Review = ({ cart }: { cart: HttpTypes.StoreCart }) => {
           <div className="flex items-start gap-x-1 w-full mb-6">
             <div className="w-full">
               <Text className="txt-medium text-brand-ink/70 mb-1">
-                Hãy kiểm tra lại địa chỉ, phương thức giao hàng, thanh toán và tổng tiền. Khi nhấn Đặt hàng, bạn xác nhận các thông tin trên là chính xác.
+                {requiresShipping
+                  ? "Hãy kiểm tra lại địa chỉ, phương thức giao hàng, thanh toán và tổng tiền. Khi nhấn Đặt hàng, bạn xác nhận các thông tin trên là chính xác."
+                  : "Hãy kiểm tra email tài khoản, phương thức thanh toán và tổng tiền. Sách sẽ xuất hiện trong thư viện ngay sau khi giao dịch được xác nhận."}
               </Text>
             </div>
           </div>

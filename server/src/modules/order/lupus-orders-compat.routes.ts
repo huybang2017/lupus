@@ -6,6 +6,7 @@ import { fulfillmentService } from "../fulfillment/fulfillment.service"
 import { orderChangeService } from "./order-change.service"
 import { listPaymentProviderIds, paymentSessionService } from "./payment-session.service"
 import { pricingService } from "../pricing/pricing.service"
+import { ebookService } from "../ebook/ebook.service"
 
 // Lupus-compat order endpoints (dashboard parity: orders retrieve/update/preview,
 // order edits, order changes, payment collections/payments, refund reasons).
@@ -92,15 +93,20 @@ async function buildAdminOrder(orderId: string) {
     return null
   }
   const base = o.rows[0]
-  const [itemsR, paymentsR, fulfR, creditsR, addrR, pcR, custR, scR, creditSumR, smR] = await Promise.all([
+  const [itemsR, paymentsR, sessionsR, fulfR, creditsR, addrR, pcR, custR, scR, creditSumR, smR] = await Promise.all([
     pool.query(
-      `SELECT oli.*, v.sku AS variant_sku, v.title AS variant_title, p.thumbnail AS thumbnail, p.title AS product_title
+      `SELECT oli.*, v.sku AS variant_sku, v.title AS variant_title, p.thumbnail AS thumbnail, p.title AS product_title,
+              EXISTS(SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL) AS is_ebook
        FROM order_line_item oli LEFT JOIN product_variant v ON v.id=oli.variant_id LEFT JOIN product p ON p.id=oli.product_id
        WHERE oli.order_id=$1 ORDER BY oli.created_at`,
       [orderId]
     ),
     pool.query(
       `SELECT p.* FROM payment p WHERE p.payment_collection_id=$1 AND p.deleted_at IS NULL ORDER BY p.created_at`,
+      [base.payment_collection_id]
+    ),
+    pool.query(
+      `SELECT ps.* FROM payment_session ps WHERE ps.payment_collection_id=$1 AND ps.deleted_at IS NULL ORDER BY ps.created_at`,
       [base.payment_collection_id]
     ),
     pool.query(`SELECT * FROM fulfillment WHERE order_id=$1 AND deleted_at IS NULL ORDER BY created_at`, [orderId]),
@@ -133,6 +139,7 @@ async function buildAdminOrder(orderId: string) {
       total: subtotal - Number(li.discount_total ?? 0),
       tax_total: 0,
       fulfillment_status: "not_fulfilled",
+      requires_shipping: !li.is_ebook,
     }
   })
   const fulfillments = []
@@ -146,8 +153,10 @@ async function buildAdminOrder(orderId: string) {
   const addresses = addrR.rows
   const shipping = addresses.find((a: any) => a.kind === "shipping") ?? null
   const billing = addresses.find((a: any) => a.kind === "billing") ?? null
-  let fulfillmentStatus = "not_fulfilled"
-  if (fulfillments.length > 0) {
+  const hasPhysicalItems = items.some((item: any) => item.requires_shipping)
+  const hasEbookItems = items.some((item: any) => !item.requires_shipping)
+  let fulfillmentStatus = hasPhysicalItems ? "not_fulfilled" : "not_applicable"
+  if (hasPhysicalItems && fulfillments.length > 0) {
     const live = fulfillments.filter((f: any) => !f.canceled_at)
     if (live.length === 0) {
       fulfillmentStatus = "canceled"
@@ -193,10 +202,13 @@ async function buildAdminOrder(orderId: string) {
       updated_at: m.updated_at,
     })),
     payments: paymentsR.rows,
-    payment_collection: pcR.rows[0] ?? null,
-    payment_collections: pcR.rows[0] ? [pcR.rows[0]] : [],
+    payment_sessions: sessionsR.rows,
+    payment_collection: pcR.rows[0] ? { ...pcR.rows[0], payment_sessions: sessionsR.rows } : null,
+    payment_collections: pcR.rows[0] ? [{ ...pcR.rows[0], payment_sessions: sessionsR.rows }] : [],
     fulfillments,
     fulfillment_status: fulfillmentStatus,
+    has_physical_items: hasPhysicalItems,
+    has_ebook_items: hasEbookItems,
     shipping_address: shipping,
     billing_address: billing,
     credit_lines: creditsR.rows,
@@ -512,18 +524,36 @@ ordersCompatRouter.post("/admin/fulfillments", requireAuth, async (req, res, nex
       })
       .parse(req.body ?? {})
     void location_id
-    const lineItems = (items ?? [])
+    let lineItems = (items ?? [])
       .map((it) => ({ line_item_id: it.line_item_id ?? it.id, quantity: it.quantity }))
       .filter((it): it is { line_item_id: string; quantity: number } => !!it.line_item_id)
-    let fulfillment
-    if (lineItems.length > 0) {
-      fulfillment = await fulfillmentService.createFulfillment(order_id, lineItems)
-    } else {
-      const { rows } = await pool.query(
-        `INSERT INTO fulfillment (order_id, provider_id, data) VALUES ($1,$2,$3) RETURNING *`,
-        [order_id, provider_id ?? "manual", JSON.stringify({ labels: labels ?? [], delivery_address: delivery_address ?? null })]
+    if (lineItems.length === 0) {
+      const physical = await pool.query(
+        `SELECT oli.id AS line_item_id,
+                (oli.quantity - COALESCE((
+                  SELECT SUM(fi.quantity) FROM fulfillment_item fi
+                  JOIN fulfillment f ON f.id=fi.fulfillment_id
+                  WHERE fi.line_item_id=oli.id AND f.canceled_at IS NULL AND f.deleted_at IS NULL
+                ),0))::int AS quantity
+         FROM order_line_item oli
+         WHERE oli.order_id=$1
+           AND NOT EXISTS (
+             SELECT 1 FROM ebook_asset ea
+             WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL
+           )`,
+        [order_id]
       )
-      fulfillment = rows[0]
+      lineItems = physical.rows.filter((line: any) => Number(line.quantity) > 0)
+    }
+    if (lineItems.length === 0) {
+      throw Object.assign(new Error("Đơn hàng này không còn sách giấy cần giao"), { statusCode: 400 })
+    }
+    const fulfillment = await fulfillmentService.createFulfillment(order_id, lineItems)
+    if (labels?.length || delivery_address) {
+      await pool.query(
+        `UPDATE fulfillment SET provider_id=$2, data=COALESCE(data,'{}'::jsonb) || $3::jsonb WHERE id=$1`,
+        [fulfillment.id, provider_id ?? "manual", JSON.stringify({ labels: labels ?? [], delivery_address: delivery_address ?? null })]
+      )
     }
     const fi = await pool.query(
       `SELECT fi.*, oli.title FROM fulfillment_item fi LEFT JOIN order_line_item oli ON oli.id=fi.line_item_id WHERE fi.fulfillment_id=$1`,
@@ -888,6 +918,10 @@ ordersCompatRouter.post("/admin/payment-collections/:id/mark-as-paid", requireAu
     } finally {
       client.release()
     }
+    // Mark-as-paid is the VietQR/manual confirmation path used by the admin.
+    // It must run the same post-capture e-book delivery as every other payment
+    // path. The grant is idempotent, so retrying this action is safe.
+    await ebookService.grantForCapturedOrder(order_id)
     const pc = await pool.query(`SELECT * FROM payment_collection WHERE id=$1`, [req.params.id])
     const payments = await pool.query(`SELECT * FROM payment WHERE payment_collection_id=$1 AND deleted_at IS NULL`, [req.params.id])
     const sessions = await pool.query(`SELECT * FROM payment_session WHERE payment_collection_id=$1 AND deleted_at IS NULL`, [req.params.id])

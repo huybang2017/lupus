@@ -1,5 +1,4 @@
 import { HttpTypes } from "@/shared/types/http"
-import { isElectronicBookValue } from "@/shared/utils/book-format"
 import { clx } from "@/widgets/common/ui"
 import React from "react"
 
@@ -22,9 +21,7 @@ const OptionSelect: React.FC<OptionSelectProps> = ({
   disabled,
   unavailableValues = [],
 }) => {
-  const filteredOptions = [
-    ...new Set((option.values ?? []).map((value) => value.value).filter((value) => !isElectronicBookValue(value))),
-  ]
+  const filteredOptions = [...new Set((option.values ?? []).map((value) => value.value))]
 
   return (
     <div className="flex flex-col gap-y-3">

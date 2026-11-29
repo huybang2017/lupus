@@ -170,7 +170,10 @@ export async function listStoreProducts(req: Request, salesChannelIds?: string[]
     conds.push(sql.split("?").join(`$${params.length}`))
   }
   if (q.q) {
-    add("(p.title ILIKE ? OR p.description ILIKE ?)", `%${q.q}%`)
+    add(
+      "(p.title ILIKE ? OR COALESCE(p.subtitle, '') ILIKE ? OR COALESCE(p.description, '') ILIKE ? OR p.handle ILIKE ?)",
+      `%${q.q}%`
+    )
   }
   if (q.id) {
     add("p.id = ANY(?)", q.id)
@@ -192,7 +195,15 @@ export async function listStoreProducts(req: Request, salesChannelIds?: string[]
   }
   if (q.option_value_id) {
     add(
-      "p.id IN (SELECT v.product_id FROM product_variant v JOIN product_variant_option_value pvov ON pvov.variant_id = v.id WHERE v.deleted_at IS NULL AND pvov.option_value_id = ANY(?))",
+      `p.id IN (
+        SELECT v.product_id FROM product_variant v
+        JOIN product_variant_option_value pvov ON pvov.variant_id = v.id
+        JOIN product_option_value ov ON ov.id=pvov.option_value_id
+        WHERE v.deleted_at IS NULL AND pvov.option_value_id = ANY(?)
+          AND (lower(ov.value) NOT IN ('sách điện tử','ebook','e-book') OR EXISTS (
+            SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=v.id AND ea.is_active=TRUE AND ea.deleted_at IS NULL
+          ))
+      )`,
       q.option_value_id
     )
   }

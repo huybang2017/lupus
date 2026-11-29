@@ -15,6 +15,9 @@ import { demoBankCredentialsSchema, listDemoBanks } from "./demo-bank.service"
 import { orderService } from "./order.service"
 import { paymentService } from "./payment.service"
 import { generateOrderVietQr, VIETQR_PROVIDER_ID } from "./vietqr.service"
+import { createOrderVietQrReference } from "./vietqr.service"
+import { verifyVietQrWebhookSecret, vietQrWebhookSchema, vietQrWebhookService } from "./vietqr-webhook.service"
+import { carrierShippingService } from "../fulfillment/carrier-shipping.service"
 
 // Port of Lupus store checkout + admin order/payment endpoints
 // (upstream/src/api/store/carts/*/complete + admin/orders + admin/payments).
@@ -58,6 +61,73 @@ orderRouter.post("/store/carts/:id/complete", async (req, res, next) => {
 orderRouter.get("/store/demo-banks", async (_req, res, next) => {
   try {
     res.json({ banks: await listDemoBanks(), demo_pin: "123456" })
+  } catch (e) {
+    next(e)
+  }
+})
+
+// Normalized bank-transfer callback used by the demo. A real banking aggregator can
+// map its payload to this small contract at the edge. The shared secret is mandatory
+// because this route changes payment state without an admin JWT.
+orderRouter.post("/webhooks/vietqr", async (req, res, next) => {
+  try {
+    if (!verifyVietQrWebhookSecret(req.get("x-vietqr-webhook-secret"))) {
+      res.status(401).json({ message: "Chữ ký webhook VietQR không hợp lệ." })
+      return
+    }
+    const input = vietQrWebhookSchema.parse(req.body ?? {})
+    res.json(await vietQrWebhookService.handle(input))
+  } catch (e) {
+    next(e)
+  }
+})
+
+// Official-demo helper: it invokes exactly the same idempotent webhook service as
+// the public callback, but is protected by the admin JWT and disabled in production
+// unless explicitly enabled.
+orderRouter.post("/admin/orders/:id/vietqr/simulate-success", requireAuth, async (req, res, next) => {
+  try {
+    if (process.env.NODE_ENV === "production" && process.env.ALLOW_PAYMENT_WEBHOOK_SIMULATION !== "true") {
+      res.status(403).json({ message: "Mô phỏng webhook bị tắt trong production." })
+      return
+    }
+    const result = await pool.query(
+      `SELECT o.id, o.display_id, o.total, o.currency_code
+       FROM "order" o
+       WHERE o.id=$1 AND o.deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM payment_session ps
+           WHERE ps.payment_collection_id=o.payment_collection_id AND ps.provider_id=$2 AND ps.deleted_at IS NULL
+         )`,
+      [req.params.id, VIETQR_PROVIDER_ID]
+    )
+    const order = result.rows[0]
+    if (!order) {
+      res.status(404).json({ message: "Không tìm thấy đơn hàng VietQR." })
+      return
+    }
+    const now = Date.now()
+    res.json(
+      await vietQrWebhookService.handle({
+        event_id: `demo-vietqr-${order.id}-${now}`,
+        transaction_id: `demo-txn-${order.id}-${now}`,
+        status: "success",
+        amount: Number(order.total),
+        currency: String(order.currency_code).toLowerCase(),
+        reference: createOrderVietQrReference(Number(order.display_id)),
+        paid_at: new Date().toISOString(),
+      })
+    )
+  } catch (e) {
+    next(e)
+  }
+})
+
+// Allows an admin to retry only the carrier step after payment was already
+// captured (for example, after fixing a GHN token or pickup address).
+orderRouter.post("/admin/orders/:id/carrier/retry", requireAuth, async (req, res, next) => {
+  try {
+    res.json({ shipment: await carrierShippingService.createForPaidOrder(req.params.id) })
   } catch (e) {
     next(e)
   }

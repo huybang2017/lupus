@@ -177,6 +177,29 @@ export async function applyPromotions(codes: string[]) {
   publish(resp.cart)
 }
 
+export type AvailablePromotion = {
+  id: string
+  code: string
+  campaign: { id: string; name: string }
+  application_method: {
+    type: "fixed" | "percentage" | "buyget"
+    target_type: "order" | "items" | "shipping_methods"
+    value: number | null
+    currency_code: string | null
+    buy_rules_min_quantity: number | null
+    apply_to_quantity: number | null
+  }
+}
+
+/** Promotion codes are authored in Admin → Promotions. The Store API only
+ * exposes codes from campaigns that are currently running. */
+export async function listAvailablePromotions(cartId: string) {
+  return apiFetch<{ promotions: AvailablePromotion[] }>("/store/promotions/available", {
+    query: { cart_id: cartId },
+    cacheMs: 10_000,
+  }).then(({ promotions }) => promotions)
+}
+
 export async function setAddresses(_currentState: unknown, formData: FormData) {
   try {
     if (!formData) {
@@ -195,31 +218,15 @@ export async function setAddresses(_currentState: unknown, formData: FormData) {
         last_name: read("shipping_address.last_name"),
         address_1: read("shipping_address.address_1"),
         address_2: "",
-        company: read("shipping_address.company"),
-        postal_code: read("shipping_address.postal_code"),
+        company: "",
+        postal_code: "",
         city: read("shipping_address.city"),
         country_code: read("shipping_address.country_code"),
         province: read("shipping_address.province"),
         phone: read("shipping_address.phone"),
       },
+      billing_address: null,
       email: read("email"),
-    }
-
-    if (formData.get("same_as_billing") === "on") {
-      data.billing_address = data.shipping_address
-    } else {
-      data.billing_address = {
-        first_name: read("billing_address.first_name"),
-        last_name: read("billing_address.last_name"),
-        address_1: read("billing_address.address_1"),
-        address_2: "",
-        company: read("billing_address.company"),
-        postal_code: read("billing_address.postal_code"),
-        city: read("billing_address.city"),
-        country_code: read("billing_address.country_code"),
-        province: read("billing_address.province"),
-        phone: read("billing_address.phone"),
-      }
     }
     await updateCart(data)
   } catch (e: any) {
@@ -257,7 +264,8 @@ export async function placeOrder(cartId?: string, paymentData?: CheckoutPaymentD
   })
 
   if (cartRes.type === "order" && cartRes.order) {
-    const countryCode = cartRes.order.shipping_address?.country_code?.toLowerCase()
+    const countryCode = cartRes.order.shipping_address?.country_code?.toLowerCase() ||
+      (typeof window !== "undefined" ? window.location.pathname.split("/")[1] : "vn") || "vn"
 
     removeCartId()
     publish(null)

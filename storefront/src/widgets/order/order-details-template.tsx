@@ -7,6 +7,7 @@ import Items from "@/widgets/order/items"
 import OrderDetails from "@/widgets/order/order-details"
 import OrderSummary from "@/widgets/order/order-summary"
 import ShippingDetails from "@/widgets/order/shipping-details"
+import EbookAccess from "@/widgets/order/ebook-access"
 import React from "react"
 
 type OrderDetailsTemplateProps = {
@@ -16,6 +17,10 @@ type OrderDetailsTemplateProps = {
 const OrderDetailsTemplate: React.FC<OrderDetailsTemplateProps> = ({
   order,
 }) => {
+  const hasShipping = order.items?.some((item) => item.requires_shipping !== false) ?? true
+  const hasEbook = order.items?.some((item) => item.requires_shipping === false) ?? false
+  const paymentCaptured = order.payment_status === "captured" || order.payment_collections?.[0]?.status === "captured"
+
   return (
     <div className="flex flex-col justify-center gap-y-5 text-brand-ink">
       <div className="flex gap-2 justify-between items-center">
@@ -33,8 +38,9 @@ const OrderDetailsTemplate: React.FC<OrderDetailsTemplateProps> = ({
         data-testid="order-details-container"
       >
         <OrderDetails order={order} showStatus />
+        {hasEbook && <EbookAccess orderId={order.id} captured={paymentCaptured} />}
         <Items order={order} />
-        <ShippingDetails order={order} />
+        {hasShipping && <ShippingDetails order={order} />}
         <OrderSummary order={order} />
         <Help />
       </div>

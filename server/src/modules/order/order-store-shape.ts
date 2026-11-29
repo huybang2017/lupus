@@ -36,7 +36,8 @@ export async function shapeStoreOrder(order: Row, items: Row[]): Promise<Row> {
     pool.query(`SELECT shipped_at, delivered_at FROM fulfillment WHERE order_id=$1 AND deleted_at IS NULL AND canceled_at IS NULL`, [order.id]),
     items.length
       ? pool.query(
-          `SELECT oli.id AS line_id, p.thumbnail AS product_thumbnail, v.thumbnail AS variant_thumbnail, p.handle
+          `SELECT oli.id AS line_id, p.thumbnail AS product_thumbnail, v.thumbnail AS variant_thumbnail, p.handle,
+                  EXISTS(SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=v.id AND ea.is_active=TRUE AND ea.deleted_at IS NULL) AS is_ebook
            FROM order_line_item oli LEFT JOIN product_variant v ON v.id = oli.variant_id LEFT JOIN product p ON p.id = COALESCE(oli.product_id, v.product_id)
            WHERE oli.order_id=$1`,
           [order.id]
@@ -54,6 +55,7 @@ export async function shapeStoreOrder(order: Row, items: Row[]): Promise<Row> {
       product_title: i.title,
       product_handle: meta.handle ?? null,
       thumbnail: meta.variant_thumbnail ?? meta.product_thumbnail ?? null,
+      requires_shipping: !meta.is_ebook,
       compare_at_unit_price: null,
       subtotal,
       original_total: subtotal,
@@ -63,7 +65,17 @@ export async function shapeStoreOrder(order: Row, items: Row[]): Promise<Row> {
     }
   })
   const fulfilled = fulfillments.rows
-  const fulfillmentStatus = fulfilled.length === 0 ? "not_fulfilled" : fulfilled.every((f: Row) => f.delivered_at) ? "delivered" : fulfilled.some((f: Row) => f.shipped_at) ? "shipped" : "fulfilled"
+  const hasPhysicalItems = shapedItems.some((item) => item.requires_shipping)
+  const hasEbookItems = shapedItems.some((item) => !item.requires_shipping)
+  const fulfillmentStatus = !hasPhysicalItems
+    ? "not_applicable"
+    : fulfilled.length === 0
+    ? "not_fulfilled"
+    : fulfilled.every((f: Row) => f.delivered_at)
+    ? "delivered"
+    : fulfilled.some((f: Row) => f.shipped_at)
+    ? "shipped"
+    : "fulfilled"
   const shapedMethods = methods.rows.map((m: Row) => ({
     id: m.id,
     order_id: m.order_id,
@@ -91,6 +103,11 @@ export async function shapeStoreOrder(order: Row, items: Row[]): Promise<Row> {
         }]
       : [],
     fulfillment_status: fulfillmentStatus,
+    has_physical_items: hasPhysicalItems,
+    has_ebook_items: hasEbookItems,
+    digital_delivery_status: hasEbookItems
+      ? order.payment_status === "captured" ? "available" : "awaiting_payment"
+      : "not_applicable",
     item_subtotal: shapedItems.reduce((s, i) => s + i.subtotal, 0),
     item_total: shapedItems.reduce((s, i) => s + i.total, 0),
     // order.discount_total stays the legacy negative adjustment sum; discount_subtotal is its magnitude

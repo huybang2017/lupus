@@ -5,7 +5,7 @@ import { listAll } from "@/shared/api/list-all";
 import { useServerList } from "@/shared/hooks/use-server-list";
 import { Alert, RowMenu, Spinner } from "@/widgets/ui/primitives";
 import { DataTable, TableBulkBar, TablePager, TableSearch, TableToolbar, useTablePaging, useTableSearch } from "@/widgets/table";
-import { FormDrawer, SelectField, TextField } from "@/widgets/form";
+import { FormDrawer, SelectField, TextField, ToggleField } from "@/widgets/form";
 import { StatusCell } from "@/widgets/cells/status-pill";
 import { useConfirm } from "@/widgets/confirm";
 import { JsonSection, MetadataSection } from "@/widgets/detail/detail-section";
@@ -177,6 +177,8 @@ export function StorePage() {
   const [err, setErr] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<null | "edit" | "currencies" | "metadata">(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [themeSaving, setThemeSaving] = useState(false);
+  const [themeMessage, setThemeMessage] = useState<string | null>(null);
 
   function load() {
     api<{ store: any }>("/admin/store")
@@ -228,6 +230,28 @@ export function StorePage() {
     void save({ supported_currencies: currencies.map((x) => ({ currency_code: x.code, is_default: x.is_default, ...(x.code === c.code ? { is_tax_inclusive: !c.is_tax_inclusive } : {}) })) });
   }
 
+  async function toggleChristmasTheme(christmasEnabled: boolean) {
+    setThemeSaving(true);
+    setThemeMessage(null);
+    try {
+      const { store: updated } = await api<{ store: any }>(`/admin/stores/${store.id}`, {
+        method: "POST",
+        body: {
+          metadata: {
+            ...(store.metadata ?? {}),
+            christmas_theme_enabled: christmasEnabled,
+          },
+        },
+      });
+      setStore(updated);
+      setThemeMessage(christmasEnabled ? "Christmas theme is now live on the storefront." : "The storefront is using the default theme.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setThemeSaving(false);
+    }
+  }
+
   return (
     <div>
       <div style={{ fontSize: 12, color: "var(--fg-muted)", marginBottom: 12 }}>Settings › Store</div>
@@ -261,6 +285,43 @@ export function StorePage() {
             <Row label="Default region">{region ? chip(`/settings/regions/${region.id}`, region.name) : "-"}</Row>
             <Row label="Default sales channel">{channel ? chip(`/settings/sales-channels/${channel.id}`, channel.name) : "-"}</Row>
             <Row label="Default location">{location ? chip(`/settings/stock-locations/${location.id}`, location.name) : "-"}</Row>
+          </section>
+
+          <section className="card" style={{ padding: 0, overflow: "hidden" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 24, padding: "20px 24px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    display: "grid",
+                    width: 42,
+                    height: 42,
+                    placeItems: "center",
+                    borderRadius: 12,
+                    color: "#f4dfad",
+                    background: "linear-gradient(145deg, #173a2c, #7f2635)",
+                    fontSize: 20,
+                  }}
+                >
+                  ❄
+                </div>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Christmas storefront theme</h2>
+                  <p style={{ margin: "4px 0 0", ...subtle }}>Show the seasonal banner, Christmas book shelf, and winter decorations.</p>
+                  {themeMessage ? <p style={{ margin: "6px 0 0", color: "var(--fg-interactive)", fontSize: 12 }}>{themeMessage}</p> : null}
+                </div>
+              </div>
+              <div style={{ minWidth: 150 }}>
+                <ToggleField
+                  title={store.metadata?.christmas_theme_enabled === true ? "Theme enabled" : "Theme disabled"}
+                  hint={themeSaving ? "Saving…" : store.metadata?.christmas_theme_enabled === true ? "Visible to customers" : "Default theme is active"}
+                  checked={store.metadata?.christmas_theme_enabled === true}
+                  disabled={themeSaving}
+                  switchSide="right"
+                  onChange={(checked) => void toggleChristmasTheme(checked)}
+                />
+              </div>
+            </div>
           </section>
 
           <section className="card" style={{ padding: 0, overflow: "hidden" }}>

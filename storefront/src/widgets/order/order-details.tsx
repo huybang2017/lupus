@@ -1,6 +1,6 @@
 import { HttpTypes } from "@/shared/types/http"
 import { Text } from "@/widgets/common/ui"
-import { Check, CreditCard, PackageCheck, RotateCcw, TriangleAlert } from "lucide-react"
+import { BookOpenCheck, Check, CreditCard, PackageCheck, RotateCcw, TriangleAlert } from "lucide-react"
 
 type OrderDetailsProps = {
   order: HttpTypes.StoreOrder
@@ -29,6 +29,9 @@ const statusLabels: Record<string, string> = {
   paid: "Đã thanh toán",
   refunded: "Đã hoàn tiền",
   partially_refunded: "Đã hoàn tiền một phần",
+  available: "Đã có trong thư viện",
+  awaiting_payment: "Chờ thanh toán",
+  not_applicable: "Không cần giao hàng",
 }
 
 const formatStatus = (status: string) => {
@@ -42,12 +45,16 @@ type StatusProgressProps = {
   status: string
   steps: string[]
   current: number
-  kind: "fulfillment" | "payment"
+  kind: "fulfillment" | "payment" | "digital"
   exceptional?: "warning" | "danger"
 }
 
 function StatusProgress({ title, status, steps, current, kind, exceptional }: StatusProgressProps) {
-  const Icon = exceptional ? (exceptional === "danger" ? TriangleAlert : RotateCcw) : kind === "payment" ? CreditCard : PackageCheck
+  const Icon = exceptional
+    ? exceptional === "danger" ? TriangleAlert : RotateCcw
+    : kind === "payment" ? CreditCard
+    : kind === "digital" ? BookOpenCheck
+    : PackageCheck
   const isComplete = !exceptional && current === steps.length - 1
 
   return (
@@ -119,6 +126,9 @@ function StatusProgress({ title, status, steps, current, kind, exceptional }: St
 const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
   const fulfillmentStatus = order.fulfillment_status ?? "not_fulfilled"
   const paymentStatus = order.payment_status ?? "not_paid"
+  const hasPhysical = order.items?.some((item) => item.requires_shipping !== false) ?? true
+  const hasEbook = order.items?.some((item) => item.requires_shipping === false) ?? false
+  const paymentCaptured = ["captured", "partially_captured", "paid", "completed"].includes(paymentStatus)
   const fulfillmentStep = ["delivered"].includes(fulfillmentStatus)
     ? 3
     : ["shipped", "partially_shipped"].includes(fulfillmentStatus)
@@ -126,7 +136,7 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
     : ["fulfilled", "partially_fulfilled"].includes(fulfillmentStatus)
     ? 1
     : 0
-  const paymentStep = ["captured", "partially_captured", "paid", "completed"].includes(paymentStatus)
+  const paymentStep = paymentCaptured
     ? 2
     : ["authorized", "partially_authorized"].includes(paymentStatus)
     ? 1
@@ -137,11 +147,12 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
     ? "danger" as const
     : undefined
   const paymentExceptional = ["refunded", "partially_refunded"].includes(paymentStatus) ? "warning" as const : undefined
+  const suspiciousEmail = /@(gamil|gmial|gmai)\.com$/i.test(order.email ?? "")
 
   return (
     <div className="text-brand-ink">
       <Text>
-        Chi tiết xác nhận đơn hàng đã được gửi đến{" "}
+        Email nhận thông báo của đơn hàng:{" "}
         <span
           className="text-ui-fg-medium-plus font-semibold"
           data-testid="order-email"
@@ -159,6 +170,11 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
       <Text className="mt-2 font-semibold text-brand-clay">
         Mã đơn hàng: <span data-testid="order-id">{order.display_id}</span>
       </Text>
+      {suspiciousEmail && (
+        <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900" role="alert">
+          <TriangleAlert className="mt-0.5 shrink-0" size={15} aria-hidden="true" /> Email của đơn có vẻ bị gõ nhầm “gmail”, vì vậy thư có thể không đến. Hãy cập nhật email tài khoản trước lần mua tiếp theo.
+        </p>
+      )}
 
       {showStatus && (
         <div className="mt-6">
@@ -169,15 +185,27 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
             </span>
             Trạng thái được tự động cập nhật
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <StatusProgress
-              title="Tiến trình giao hàng"
-              status={fulfillmentStatus}
-              steps={["Đã tiếp nhận", "Đang chuẩn bị", "Đang giao", "Đã giao"]}
-              current={fulfillmentStep}
-              kind="fulfillment"
-              exceptional={fulfillmentExceptional}
-            />
+          <div className={`grid gap-4 ${hasPhysical && hasEbook ? "xl:grid-cols-3" : "lg:grid-cols-2"}`}>
+            {hasEbook && (
+              <StatusProgress
+                title="Giao sách điện tử"
+                status={paymentCaptured ? "available" : "awaiting_payment"}
+                steps={["Đã tiếp nhận", "Đã thanh toán", "Trong thư viện"]}
+                current={paymentCaptured ? 2 : paymentStep}
+                kind="digital"
+                exceptional={order.status === "canceled" ? "danger" : undefined}
+              />
+            )}
+            {hasPhysical && (
+              <StatusProgress
+                title="Giao sách giấy"
+                status={fulfillmentStatus}
+                steps={["Đã tiếp nhận", "Đang chuẩn bị", "Đang giao", "Đã giao"]}
+                current={fulfillmentStep}
+                kind="fulfillment"
+                exceptional={fulfillmentExceptional}
+              />
+            )}
             <StatusProgress
               title="Tiến trình thanh toán"
               status={paymentStatus}

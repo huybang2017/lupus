@@ -106,7 +106,9 @@ export function CreateProductPage() {
           api("/admin/tags?limit=100&offset=0").catch(() => null),
           api("/admin/sales-channels?limit=100&offset=0").catch(() => null),
           api("/admin/regions?limit=100&offset=0").catch(() => null),
-          api("/admin/product-options?limit=100&offset=0").catch(() => null),
+          // Only global options are reusable templates. Product-owned options
+          // belong to existing products and must not leak into this picker.
+          api("/admin/product-options?limit=100&offset=0&is_exclusive=false").catch(() => null),
           api("/admin/shipping-profiles?limit=100&offset=0").catch(() => null),
           api("/admin/store").catch(() => null),
         ]);

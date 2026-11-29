@@ -84,16 +84,21 @@ export function CreateProductOptionPage() {
       <div style={{ display: "flex", flexDirection: "column", gap: 24, paddingTop: 24 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: "var(--fg-base)" }}>
-            Create Product Option
+            Tạo tùy chọn sản phẩm
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--fg-subtle)" }}>
-            Create a new product option and manage its values.
+            Tạo mẫu dùng chung để chọn nhanh khi khai báo các phiên bản sách.
           </p>
         </div>
-        <TextField label="Title" placeholder="Size" value={title} onChange={setTitle} />
+        <TextField label="Tên tùy chọn" placeholder="Định dạng" value={title} onChange={setTitle} />
         <div>
-          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Values</div>
-          <MultiCombobox values={values} onChange={setValues} suggestions={[]} placeholder="S, M, L" />
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Giá trị</div>
+          <MultiCombobox
+            values={values}
+            onChange={setValues}
+            suggestions={[]}
+            placeholder="Bìa mềm, Bìa cứng, Sách điện tử"
+          />
         </div>
       </div>
     </WizardShell>

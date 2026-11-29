@@ -70,6 +70,24 @@ function createReference(prefix: string, displayId: number): string {
   return `${prefix.slice(0, availablePrefixLength)}${orderPart}`
 }
 
+export function createOrderVietQrReference(displayId: number): string {
+  if (!Number.isSafeInteger(displayId) || displayId <= 0) {
+    throw Object.assign(new Error("Mã hiển thị đơn hàng không hợp lệ."), { statusCode: 400 })
+  }
+  return createReference(getVietQrConfig().VIETQR_TRANSFER_PREFIX, displayId)
+}
+
+export function displayIdFromVietQrReference(reference: string): number | null {
+  const normalized = reference.trim().toUpperCase()
+  const prefix = getVietQrConfig().VIETQR_TRANSFER_PREFIX
+  if (!normalized.startsWith(prefix)) return null
+  const orderPart = normalized.slice(prefix.length)
+  if (!/^\d+$/.test(orderPart)) return null
+  const displayId = Number(orderPart)
+  if (!Number.isSafeInteger(displayId) || displayId <= 0) return null
+  return createReference(prefix, displayId) === normalized ? displayId : null
+}
+
 export async function generateOrderVietQr(order: VietQrOrder): Promise<VietQrPaymentDetails> {
   const config = getVietQrConfig()
   const amount = Number(order.total)
@@ -80,7 +98,7 @@ export async function generateOrderVietQr(order: VietQrOrder): Promise<VietQrPay
     throw Object.assign(new Error("VietQR demo chỉ hỗ trợ đơn hàng VND."), { statusCode: 400 })
   }
 
-  const reference = createReference(config.VIETQR_TRANSFER_PREFIX, Number(order.display_id))
+  const reference = createOrderVietQrReference(Number(order.display_id))
   const result = await generateQR({
     acqId: config.VIETQR_BANK_BIN,
     accountNo: config.VIETQR_ACCOUNT_NUMBER,
@@ -112,4 +130,3 @@ export async function generateOrderVietQr(order: VietQrOrder): Promise<VietQrPay
     is_expired: Date.now() > expiresAt.getTime(),
   }
 }
-

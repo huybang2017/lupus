@@ -115,6 +115,45 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   }
 }
 
+/** Download a protected binary response with the same customer and publishable-key headers as apiFetch. */
+export async function apiDownload(path: string): Promise<void> {
+  const token = getAuthToken()
+  if (!token) throw new ApiError("Vui lòng đăng nhập để tải sách", 401)
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      credentials: "include",
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(PUBLISHABLE_KEY ? { "x-publishable-api-key": PUBLISHABLE_KEY } : {}),
+      },
+    })
+  } catch {
+    throw new ApiError("Không thể kết nối đến máy chủ. Vui lòng thử lại.", 0)
+  }
+  if (!res.ok) {
+    let message = "Không thể tải sách"
+    try {
+      message = (await res.json())?.message ?? message
+    } catch {
+      // The server may return an empty binary error response.
+    }
+    throw new ApiError(errorMessage(message), res.status)
+  }
+  const disposition = res.headers.get("content-disposition") ?? ""
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1]
+  const filename = encoded ? decodeURIComponent(encoded) : plain || "ebook"
+  const url = URL.createObjectURL(await res.blob())
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
 /** Drop cached GET responses (after the locale or region changes). */
 export function clearApiCache() {
   cache.clear()

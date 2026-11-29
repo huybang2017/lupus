@@ -78,13 +78,7 @@ const AddAddress = ({
                 />
               </div>
               <Input
-                label="Công ty"
-                name="company"
-                autoComplete="organization"
-                data-testid="company-input"
-              />
-              <Input
-                label="Địa chỉ"
+                label="Số nhà, tên đường"
                 name="address_1"
                 required
                 autoComplete="address-line1"
@@ -96,25 +90,17 @@ const AddAddress = ({
                 autoComplete="address-line2"
                 data-testid="address-2-input"
               />
-              <div className="grid grid-cols-[144px_1fr] gap-x-2">
-                <Input
-                  label="Mã bưu chính"
-                  name="postal_code"
-                  required
-                  autoComplete="postal-code"
-                  data-testid="postal-code-input"
-                />
-                <Input
-                  label="Quận / Huyện"
-                  name="city"
-                  required
-                  autoComplete="locality"
-                  data-testid="city-input"
-                />
-              </div>
+              <Input
+                label="Phường / Xã"
+                name="city"
+                required
+                autoComplete="address-level3"
+                data-testid="city-input"
+              />
               <Input
                 label="Tỉnh / Thành phố"
                 name="province"
+                required
                 autoComplete="address-level1"
                 data-testid="state-input"
               />
@@ -128,7 +114,8 @@ const AddAddress = ({
               <Input
                 label="Số điện thoại"
                 name="phone"
-                autoComplete="phone"
+                required
+                autoComplete="tel"
                 data-testid="phone-input"
               />
             </div>

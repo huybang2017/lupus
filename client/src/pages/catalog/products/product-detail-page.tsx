@@ -43,6 +43,7 @@ import type {
   ProductVariant,
 } from "@/pages/catalog/products/product-types";
 import { requestConfirm, useConfirm } from "@/widgets/confirm";
+import { MultiCombobox, type ExistingOption } from "@/widgets/wizard/product-options-editor";
 
 function money(prices: MoneyAmount[]): string {
   if (!Array.isArray(prices) || prices.length === 0) return "–";
@@ -841,7 +842,7 @@ function OptionsSection({
     >
       {err ? <Alert>{err}</Alert> : null}
       {options.length === 0 ? (
-        <EmptyState title="No options" hint="Add options like Size or Color" />
+        <EmptyState title="Chưa có tùy chọn" hint="Thêm Định dạng hoặc Ngôn ngữ cho sách" />
       ) : (
         <div style={{ display: "flex", flexDirection: "column" }}>
           {options.map((o) => (
@@ -910,9 +911,31 @@ function OptionForm({
   onSaved: () => void;
 }) {
   const [title, setTitle] = useState("");
-  const [values, setValues] = useState("");
+  const [values, setValues] = useState<string[]>([]);
+  const [templates, setTemplates] = useState<ExistingOption[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    api("/admin/product-options?limit=100&offset=0&is_exclusive=false")
+      .then((response) => {
+        const items = parseList(response, 100).items as any[];
+        setTemplates(
+          items.map((option) => ({
+            title: String(option.title ?? ""),
+            values: (option.values ?? []).map((value: any) => String(value.value ?? "")).filter(Boolean),
+          })),
+        );
+      })
+      .catch(() => setTemplates([]));
+  }, []);
+
+  function selectTemplate(names: string[]) {
+    const next = names.at(-1) ?? "";
+    setTitle(next);
+    const template = templates.find((option) => option.title.toLowerCase() === next.toLowerCase());
+    setValues(template ? [...template.values] : []);
+  }
 
   async function save() {
     if (!title.trim()) {
@@ -926,10 +949,7 @@ function OptionForm({
         method: "POST",
         body: {
           title: title.trim(),
-          values: values
-            .split(",")
-            .map((v) => v.trim())
-            .filter(Boolean),
+          values: values.map((value) => value.trim()).filter(Boolean),
         },
       });
       onSaved();
@@ -949,19 +969,22 @@ function OptionForm({
       error={err}
       submitLabel="Save"
     >
-      <TextField
-        label="Title"
-        required
-        value={title}
-        onChange={setTitle}
-        placeholder="Size"
-      />
-      <TextField
-        label="Values"
-        value={values}
-        onChange={setValues}
-        placeholder="S, M, L (comma separated)"
-      />
+      <FormField label="Tùy chọn" hint="Danh sách lấy từ Products → Options">
+        <MultiCombobox
+          values={title ? [title] : []}
+          onChange={selectTemplate}
+          suggestions={templates.map((option) => option.title)}
+          placeholder="Chọn Định dạng hoặc Ngôn ngữ"
+        />
+      </FormField>
+      <FormField label="Giá trị áp dụng" hint="Giữ lại đúng các phiên bản mà đầu sách này có">
+        <MultiCombobox
+          values={values}
+          onChange={setValues}
+          suggestions={templates.find((option) => option.title === title)?.values ?? []}
+          placeholder="Bìa mềm, Bìa cứng, Sách điện tử"
+        />
+      </FormField>
     </FormDrawer>
   );
 }

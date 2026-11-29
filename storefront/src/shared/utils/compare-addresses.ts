@@ -1,4 +1,4 @@
-const FIELDS = ["first_name", "last_name", "address_1", "company", "postal_code", "city", "country_code", "province", "phone"] as const
+const FIELDS = ["first_name", "last_name", "address_1", "city", "country_code", "province", "phone"] as const
 
 type Address = Record<string, unknown>
 

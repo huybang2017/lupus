@@ -76,22 +76,12 @@ const EditAddress: React.FC<EditAddressProps> = ({
           >
             {address.first_name} {address.last_name}
           </Heading>
-          {address.company && (
-            <Text
-              className="txt-compact-small text-ui-fg-base"
-              data-testid="address-company"
-            >
-              {address.company}
-            </Text>
-          )}
           <Text className="flex flex-col text-left text-base-regular mt-2">
             <span data-testid="address-address">
               {address.address_1}
               {address.address_2 && <span>, {address.address_2}</span>}
             </span>
-            <span data-testid="address-postal-city">
-              {address.postal_code}, {address.city}
-            </span>
+            <span data-testid="address-postal-city">{address.city}</span>
             <span data-testid="address-province-country">
               {address.province && `${address.province}, `}
               {address.country_code?.toUpperCase()}
@@ -145,14 +135,7 @@ const EditAddress: React.FC<EditAddressProps> = ({
                 />
               </div>
               <Input
-                label="Công ty"
-                name="company"
-                autoComplete="organization"
-                defaultValue={address.company || undefined}
-                data-testid="company-input"
-              />
-              <Input
-                label="Địa chỉ"
+                label="Số nhà, tên đường"
                 name="address_1"
                 required
                 autoComplete="address-line1"
@@ -166,27 +149,18 @@ const EditAddress: React.FC<EditAddressProps> = ({
                 defaultValue={address.address_2 || undefined}
                 data-testid="address-2-input"
               />
-              <div className="grid grid-cols-[144px_1fr] gap-x-2">
-                <Input
-                  label="Mã bưu chính"
-                  name="postal_code"
-                  required
-                  autoComplete="postal-code"
-                  defaultValue={address.postal_code || undefined}
-                  data-testid="postal-code-input"
-                />
-                <Input
-                  label="Quận / Huyện"
-                  name="city"
-                  required
-                  autoComplete="locality"
-                  defaultValue={address.city || undefined}
-                  data-testid="city-input"
-                />
-              </div>
+              <Input
+                label="Phường / Xã"
+                name="city"
+                required
+                autoComplete="address-level3"
+                defaultValue={address.city || undefined}
+                data-testid="city-input"
+              />
               <Input
                 label="Tỉnh / Thành phố"
                 name="province"
+                required
                 autoComplete="address-level1"
                 defaultValue={address.province || undefined}
                 data-testid="state-input"
@@ -202,7 +176,8 @@ const EditAddress: React.FC<EditAddressProps> = ({
               <Input
                 label="Số điện thoại"
                 name="phone"
-                autoComplete="phone"
+                required
+                autoComplete="tel"
                 defaultValue={address.phone || undefined}
                 data-testid="phone-input"
               />

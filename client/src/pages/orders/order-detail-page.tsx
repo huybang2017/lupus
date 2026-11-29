@@ -217,6 +217,23 @@ export function OrderDetailPage() {
     });
   }
 
+  async function simulateVietQrWebhook() {
+    const amount = fmtMoney(pending, currency)
+    if (
+      !(await confirm({
+        title: "Giả lập webhook VietQR thành công",
+        description: `Hệ thống sẽ xác nhận giao dịch ${amount}, chống xử lý trùng và tự động tạo vận đơn.`,
+        confirmLabel: "Chạy webhook",
+        variant: "primary",
+      }))
+    ) return
+    await post(`/admin/orders/${order.id}/vietqr/simulate-success`)
+  }
+
+  async function retryCarrierShipment() {
+    await post(`/admin/orders/${order.id}/carrier/retry`)
+  }
+
   async function shipFulfillment(f: any) {
     await post(`/admin/fulfillments/${f.id}/ship`);
   }
@@ -247,6 +264,7 @@ export function OrderDetailPage() {
   const pc =
     order?.payment_collection ?? (order?.payment_collections ?? [])[0] ?? null;
   const payments: any[] = order?.payments ?? [];
+  const paymentSessions: any[] = order?.payment_sessions ?? pc?.payment_sessions ?? []
   const fulfillments: any[] = order?.fulfillments ?? [];
   const items: any[] = order?.items ?? [];
   const displayId = order?.display_id ?? id;
@@ -268,6 +286,7 @@ export function OrderDetailPage() {
   const outstanding = Math.max(0, pending);
   const refundOwed = pending < 0 ? -pending : 0;
   const shippingMethods: any[] = order?.shipping_methods ?? [];
+  const usesVietQr = [...paymentSessions, ...payments].some((entry) => entry?.provider_id === "pp_vietqr")
 
   const fulfilledQty: Record<string, number> = {};
   for (const f of fulfillments) {
@@ -285,6 +304,12 @@ export function OrderDetailPage() {
       remaining: Number(li?.quantity ?? 0) - (fulfilledQty[li?.id] ?? 0),
     }))
     .filter((x) => x.remaining > 0);
+  const canRetryCarrier =
+    usesVietQr &&
+    pending <= 0 &&
+    fulfillments.length === 0 &&
+    unfulfilled.length > 0 &&
+    !canceled;
 
   const customer = order?.customer ?? null;
   const customerId = order?.customer_id ?? customer?.id ?? "";
@@ -699,7 +724,16 @@ export function OrderDetailPage() {
                     marginTop: 12,
                   }}
                 >
-                  {pending > 0 && pc ? (
+                  {pending > 0 && pc && usesVietQr ? (
+                    <button
+                      className="btn btn-secondary"
+                      disabled={busy}
+                      onClick={simulateVietQrWebhook}
+                    >
+                      Giả lập webhook VietQR
+                    </button>
+                  ) : null}
+                  {pending > 0 && pc && !usesVietQr ? (
                     <button
                       className="btn btn-secondary"
                       disabled={busy}
@@ -847,14 +881,25 @@ export function OrderDetailPage() {
                     <div style={{ fontSize: 13, fontWeight: 600 }}>
                       Unfulfilled items
                     </div>
-                    <RowMenu
-                      items={[
-                        {
-                          label: "Fulfill items",
-                          onClick: () => setFulfillOpen(true),
-                        },
-                      ]}
-                    />
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      {canRetryCarrier ? (
+                        <button
+                          className="btn btn-secondary"
+                          disabled={busy}
+                          onClick={retryCarrierShipment}
+                        >
+                          Tạo / thử lại vận đơn GHN
+                        </button>
+                      ) : null}
+                      <RowMenu
+                        items={[
+                          {
+                            label: "Fulfill items",
+                            onClick: () => setFulfillOpen(true),
+                          },
+                        ]}
+                      />
+                    </div>
                   </div>
                   {unfulfilled.map((u) => (
                     <div
@@ -899,6 +944,7 @@ export function OrderDetailPage() {
                 >
                   {fulfillments.map((f: any) => {
                     const fItems: any[] = f?.items ?? [];
+                    const carrier = f?.data?.carrier ?? null
                     const titles =
                       fItems
                         .map((i: any) => i?.title)
@@ -975,6 +1021,16 @@ export function OrderDetailPage() {
                         >
                           {titles}
                         </div>
+                        {carrier?.tracking_number ? (
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, fontSize: 12, color: "var(--fg-subtle)" }}>
+                            <span>{String(carrier.provider ?? f.provider_id).toUpperCase()}</span>
+                            <span className="mono">{String(carrier.tracking_number)}</span>
+                            <CopyButton value={String(carrier.tracking_number)} title="Copy tracking number" />
+                            {carrier.tracking_url ? (
+                              <a href={String(carrier.tracking_url)} target="_blank" rel="noreferrer" style={{ color: "var(--fg-interactive)", textDecoration: "none" }}>Track</a>
+                            ) : null}
+                          </div>
+                        ) : null}
                         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                           {!f.shipped_at ? (
                             <button

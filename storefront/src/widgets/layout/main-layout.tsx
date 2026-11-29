@@ -8,11 +8,13 @@ import Nav from "@/widgets/layout/nav"
 import NotFoundBoundary from "@/widgets/common/not-found-boundary"
 import FreeShippingPriceNudge from "@/widgets/shipping/free-shipping-price-nudge"
 import { NotFoundPage } from "@/pages/error/not-found-page"
+import { useSeasonalTheme } from "@/providers/seasonal-theme-provider"
 
 export function MainLayout() {
   const { cart } = useCart()
   const { customer } = useCustomer()
   const location = useLocation()
+  const { christmasEnabled } = useSeasonalTheme()
 
   // Shipping options feed the free-shipping nudge; they depend on the cart contents and address
   const key = cart ? [cart.id, cart.subtotal, cart.shipping_address?.country_code, cart.items?.length].join("|") : ""
@@ -22,7 +24,8 @@ export function MainLayout() {
   )
 
   return (
-    <>
+    <div className={christmasEnabled ? "christmas-storefront min-h-screen" : undefined}>
+      {christmasEnabled ? <div className="christmas-snow" aria-hidden="true" /> : null}
       <Nav />
       {customer && cart && <CartMismatchBanner customer={customer} cart={cart} />}
 
@@ -33,6 +36,6 @@ export function MainLayout() {
         </div>
       </NotFoundBoundary>
       <Footer />
-    </>
+    </div>
   )
 }

@@ -8,7 +8,7 @@ node_modules/
 
 # Local env files
 **/.env*
-!.env.template
+!server/.env.template
 
 # Frozen pre-refactor snapshots
 _archive/

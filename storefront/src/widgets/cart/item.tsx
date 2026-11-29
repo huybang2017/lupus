@@ -71,7 +71,11 @@ const Item = ({ item, type = "full", currencyCode }: ItemProps) => {
         <Table.Cell>
           <div className="flex gap-2 items-center w-28">
             <DeleteButton id={item.id} data-testid="product-delete-button" />
-            <CartItemSelect
+            {item.requires_shipping === false ? (
+              <span className="rounded-full bg-brand-mist px-3 py-2 text-xs font-semibold text-brand-forest">
+                Bản quyền số · 1 bản
+              </span>
+            ) : <CartItemSelect
               value={item.quantity}
               onChange={(value) => changeQuantity(parseInt(value.target.value))}
               className="w-14 h-10 p-4"
@@ -88,7 +92,7 @@ const Item = ({ item, type = "full", currencyCode }: ItemProps) => {
                   </option>
                 )
               )}
-            </CartItemSelect>
+            </CartItemSelect>}
             {updating && <Spinner />}
           </div>
           <ErrorMessage error={error} data-testid="product-error-message" />

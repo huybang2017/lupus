@@ -2,7 +2,11 @@
 import { Badge, Heading, Input, Label, Text } from "@/widgets/common/ui"
 import React from "react"
 
-import { applyPromotions } from "@/entities/cart"
+import {
+  applyPromotions,
+  listAvailablePromotions,
+  type AvailablePromotion,
+} from "@/entities/cart"
 import { convertToLocale } from "@/shared/formatting/money"
 import { HttpTypes } from "@/shared/types/http"
 import Trash from "@/widgets/common/icons/trash"
@@ -16,11 +20,49 @@ type DiscountCodeProps = {
 const DiscountCode: React.FC<DiscountCodeProps> = ({ cart }) => {
   const [isOpen, setIsOpen] = React.useState(false)
   const [errorMessage, setErrorMessage] = React.useState("")
+  const [availablePromotions, setAvailablePromotions] = React.useState<AvailablePromotion[]>([])
+  const [loadingPromotions, setLoadingPromotions] = React.useState(false)
 
   const { promotions = [] } = cart
+  const appliedCodes = promotions
+    .filter((promotion) => !promotion.is_automatic && promotion.code)
+    .map((promotion) => promotion.code!)
+
+  React.useEffect(() => {
+    if (!isOpen) return
+    let active = true
+    setLoadingPromotions(true)
+    listAvailablePromotions(cart.id)
+      .then((items) => {
+        if (active) setAvailablePromotions(items)
+      })
+      .catch(() => {
+        if (active) setAvailablePromotions([])
+      })
+      .finally(() => {
+        if (active) setLoadingPromotions(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [cart.id, isOpen])
+
+  const promotionLabel = (promotion: AvailablePromotion) => {
+    const method = promotion.application_method
+    if (method.type === "percentage") {
+      return `${promotion.code} — Giảm ${method.value ?? 0}%`
+    }
+    if (method.type === "buyget") {
+      return `${promotion.code} — Mua ${method.buy_rules_min_quantity ?? 1} tặng ${method.apply_to_quantity ?? 1}`
+    }
+    return `${promotion.code} — Giảm ${convertToLocale({
+      amount: method.value ?? 0,
+      currency_code: method.currency_code ?? cart.currency_code ?? "vnd",
+    })}`
+  }
   const removePromotionCode = async (code: string) => {
     const validPromotions = promotions.filter(
-      (promotion) => promotion.code !== code
+      (promotion) => !promotion.is_automatic && promotion.code !== code
     )
 
     await applyPromotions(
@@ -37,9 +79,11 @@ const DiscountCode: React.FC<DiscountCodeProps> = ({ cart }) => {
     }
     const input = document.getElementById("promotion-input") as HTMLInputElement
     const codes = promotions
-      .filter((p) => p.code !== undefined)
+      .filter((p) => !p.is_automatic && p.code !== undefined)
       .map((p) => p.code!)
-    codes.push(code.toString())
+    if (!codes.some((current) => current.toLowerCase() === code.toString().toLowerCase())) {
+      codes.push(code.toString())
+    }
 
     try {
       await applyPromotions(codes)
@@ -73,6 +117,39 @@ const DiscountCode: React.FC<DiscountCodeProps> = ({ cart }) => {
 
           {isOpen && (
             <>
+              <div className="mb-3 rounded-2xl border border-brand-sand/80 bg-brand-cream/55 p-3">
+                <label htmlFor="promotion-select" className="mb-2 block text-xs font-semibold text-brand-forest">
+                  Mã trong chiến dịch đang diễn ra
+                </label>
+                <select
+                  id="promotion-select"
+                  defaultValue=""
+                  disabled={loadingPromotions || availablePromotions.length === 0}
+                  onChange={(event) => {
+                    const input = document.getElementById("promotion-input") as HTMLInputElement | null
+                    if (input) input.value = event.target.value
+                  }}
+                  className="h-10 w-full rounded-xl border border-brand-gold/50 bg-brand-paper px-3 text-sm text-brand-ink outline-none transition focus:border-brand-moss focus:ring-2 focus:ring-brand-moss/15 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <option value="">
+                    {loadingPromotions
+                      ? "Đang tải mã khuyến mãi…"
+                      : availablePromotions.length
+                      ? "Chọn một mã để áp dụng"
+                      : "Hiện chưa có mã phù hợp"}
+                  </option>
+                  {availablePromotions
+                    .filter((promotion) => !appliedCodes.includes(promotion.code))
+                    .map((promotion) => (
+                      <option key={promotion.id} value={promotion.code}>
+                        {promotionLabel(promotion)} · {promotion.campaign.name}
+                      </option>
+                    ))}
+                </select>
+                <p className="mt-2 text-[11px] leading-5 text-brand-ink/50">
+                  Danh sách này được lấy trực tiếp từ Admin → Promotions và Campaigns.
+                </p>
+              </div>
               <div className="flex w-full gap-x-2">
                 <Input
                   className="size-full border-brand-gold/50 bg-brand-paper"

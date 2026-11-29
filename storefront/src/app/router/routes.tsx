@@ -5,6 +5,7 @@ import { AccountOrdersPage } from "@/pages/account/account-orders-page"
 import { AccountOverviewPage } from "@/pages/account/account-overview-page"
 import { AccountPage } from "@/pages/account/account-page"
 import { AccountProfilePage } from "@/pages/account/account-profile-page"
+import { AccountLibraryPage } from "@/pages/account/account-library-page"
 import { CategoryPage } from "@/pages/catalog/category-page"
 import { CollectionPage } from "@/pages/catalog/collection-page"
 import { HomePage } from "@/pages/catalog/home-page"
@@ -44,6 +45,7 @@ export function AppRoutes() {
               <Route path="profile" element={<AccountProfilePage />} />
               <Route path="addresses" element={<AccountAddressesPage />} />
               <Route path="orders" element={<AccountOrdersPage />} />
+              <Route path="library" element={<AccountLibraryPage />} />
               <Route path="orders/details/:id" element={<AccountOrderDetailPage />} />
             </Route>
             <Route path="order/:id/payment-success" element={<PaymentSuccessPage />} />

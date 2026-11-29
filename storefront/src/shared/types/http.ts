@@ -271,7 +271,7 @@ export namespace HttpTypes {
     email?: string
     region_id?: string
     shipping_address?: StoreCartAddress
-    billing_address?: StoreCartAddress
+    billing_address?: StoreCartAddress | null
     promo_codes?: string[]
     locale?: string
     metadata?: Metadata

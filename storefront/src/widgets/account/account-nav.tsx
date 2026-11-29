@@ -10,6 +10,7 @@ import ChevronDown from "@/widgets/common/icons/chevron-down"
 import MapPin from "@/widgets/common/icons/map-pin"
 import Package from "@/widgets/common/icons/package"
 import User from "@/widgets/common/icons/user"
+import { BookOpenCheck } from "lucide-react"
 
 const AccountNav = ({
   customer,
@@ -44,6 +45,16 @@ const AccountNav = ({
             </div>
             <div className="text-base-regular">
               <ul>
+                <li>
+                  <LocalizedClientLink
+                    href="/account/library"
+                    className="flex items-center justify-between border-b border-brand-gold/40 px-8 py-4 text-brand-ink"
+                    data-testid="library-link"
+                  >
+                    <div className="flex items-center gap-x-2"><BookOpenCheck size={20} /><span>Thư viện của tôi</span></div>
+                    <ChevronDown className="transform -rotate-90" />
+                  </LocalizedClientLink>
+                </li>
                 <li>
                   <LocalizedClientLink
                     href="/account/profile"
@@ -113,6 +124,11 @@ const AccountNav = ({
           </div>
           <div className="text-base-regular">
             <ul className="flex mb-0 justify-start items-start flex-col gap-y-4">
+              <li>
+                <AccountNavLink href="/account/library" route={route!} data-testid="library-link">
+                  Thư viện của tôi
+                </AccountNavLink>
+              </li>
               <li>
                 <AccountNavLink
                   href="/account"

@@ -133,11 +133,20 @@ storeCompatRouter.post("/store/carts/:id", async (req, res, next) => {
     }
     for (const kind of ["shipping", "billing"] as const) {
       const addr = body[`${kind}_address` as const]
+      if (addr === null) {
+        await pool.query(`DELETE FROM cart_address WHERE cart_id=$1 AND kind=$2`, [req.params.id, kind])
+        continue
+      }
       if (addr) {
         await cartService.setAddress(req.params.id, kind, addr as Record<string, string | null | undefined>)
       }
     }
     if (body.promo_codes) {
+      // Validate the complete replacement first. An invalid new code must not
+      // silently remove codes that were already applied to the cart.
+      for (const code of body.promo_codes) {
+        await promotionService.validateCode(req.params.id, code)
+      }
       await pool.query(`DELETE FROM cart_promotion WHERE cart_id=$1`, [req.params.id])
       for (const code of body.promo_codes) {
         await promotionService.applyCode(req.params.id, code)
@@ -285,7 +294,7 @@ async function meCustomer(req: AuthedRequest): Promise<any> {
 storeCompatRouter.post("/store/customers/me", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const body = meProfileSchema.parse(req.body ?? {})
-    const email = req.auth!.email.toLowerCase().trim()
+    let email = req.auth!.email.toLowerCase().trim()
     let customer = await customerService.retrieveByEmail(email)
     let created = false
     if (!customer) {
@@ -299,6 +308,46 @@ storeCompatRouter.post("/store/customers/me", requireAuth, async (req: AuthedReq
       created = true
     }
     let token: string | undefined
+    const requestedEmail = body.email?.toLowerCase().trim()
+    if (!created && requestedEmail && requestedEmail !== email) {
+      const client = await pool.connect()
+      try {
+        await client.query("BEGIN")
+        const customerTaken = await client.query(
+          `SELECT 1 FROM customer WHERE lower(email)=$1 AND id<>$2 AND deleted_at IS NULL LIMIT 1`,
+          [requestedEmail, customer.id]
+        )
+        const identityTaken = req.auth!.provider === "emailpass"
+          ? await client.query(
+              `SELECT 1 FROM provider_identity WHERE provider='emailpass' AND lower(entity_id)=$1 AND auth_identity_id<>$2 AND deleted_at IS NULL LIMIT 1`,
+              [requestedEmail, req.auth!.actor_id]
+            )
+          : { rows: [] as any[] }
+        if (customerTaken.rows[0] || identityTaken.rows[0]) {
+          throw Object.assign(new Error("Email này đã được một tài khoản khác sử dụng"), { statusCode: 409 })
+        }
+        const updated = await client.query(
+          `UPDATE customer SET email=$2, updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING *`,
+          [customer.id, requestedEmail]
+        )
+        if (req.auth!.provider === "emailpass") {
+          await client.query(
+            `UPDATE provider_identity SET entity_id=$2 WHERE auth_identity_id=$1 AND provider='emailpass' AND deleted_at IS NULL`,
+            [req.auth!.actor_id, requestedEmail]
+          )
+        }
+        await client.query(`UPDATE auth_session SET revoked=TRUE WHERE auth_identity_id=$1`, [req.auth!.actor_id])
+        await client.query("COMMIT")
+        customer = updated.rows[0]
+        email = requestedEmail
+        token = (await authService.createSessionToken(req.auth!.actor_id, req.auth!.provider, email, "customer")).token
+      } catch (e) {
+        await client.query("ROLLBACK")
+        throw e
+      } finally {
+        client.release()
+      }
+    }
     if (body.password !== undefined) {
       const hash = await bcrypt.hash(body.password, 10)
       const existing = await pool.query(
@@ -336,7 +385,7 @@ storeCompatRouter.post("/store/customers/me", requireAuth, async (req: AuthedReq
     const profileKeys = ["email", "first_name", "last_name", "company_name", "phone", "metadata"] as const
     const hasProfileUpdate = profileKeys.some((k) => (profile as Record<string, unknown>)[k] !== undefined)
     if (hasProfileUpdate && !created) {
-      const updated = await customerService.update(customer.id, {
+      const updated = await customerService.update(customer!.id, {
         email: profile.email,
         first_name: profile.first_name ?? undefined,
         last_name: profile.last_name ?? undefined,
@@ -348,7 +397,7 @@ storeCompatRouter.post("/store/customers/me", requireAuth, async (req: AuthedReq
         customer = updated
       }
     } else if (hasProfileUpdate && created && (profile.metadata !== undefined || profile.email !== undefined)) {
-      const updated = await customerService.update(customer.id, {
+      const updated = await customerService.update(customer!.id, {
         email: profile.email,
         metadata: (profile.metadata as Record<string, unknown> | null | undefined) ?? undefined,
       })
@@ -691,28 +740,73 @@ storeCompatRouter.get("/store/collections/:id", async (req, res, next) => {
   }
 })
 
+storeCompatRouter.get("/store/promotions/available", async (req, res, next) => {
+  try {
+    const { cart_id } = z.object({ cart_id: z.string().optional() }).parse(req.query)
+    res.json({ promotions: await promotionService.listAvailableCodes(cart_id) })
+  } catch (e) {
+    next(e)
+  }
+})
+
 storeCompatRouter.get("/store/product-options", async (req, res, next) => {
   try {
     const parsed = pagingSchema.extend({ q: z.string().optional(), is_exclusive: z.enum(["true", "false"]).optional() }).parse(req.query)
     const { limit, offset } = pageOf(parsed)
-    const conds = [`o.deleted_at IS NULL`]
+    const conds = [
+      `o.deleted_at IS NULL`,
+      `ov.deleted_at IS NULL`,
+      `v.deleted_at IS NULL`,
+      `p.deleted_at IS NULL`,
+      `p.status = 'published'`,
+    ]
     const params: unknown[] = []
     if (parsed.q) {
       params.push(`%${parsed.q}%`)
       conds.push(`o.title ILIKE $${params.length}`)
     }
-    // Lupus: is_exclusive=false lists the shared (global) options, true the product-owned ones
-    if (parsed.is_exclusive) {
-      conds.push(parsed.is_exclusive === "true" ? `o.is_exclusive = TRUE` : `o.is_exclusive = FALSE`)
-    }
-    const where = `WHERE ${conds.join(" AND ")}`
-    const total = await pool.query(`SELECT COUNT(*)::int AS count FROM product_option o ${where}`, params)
+    // Storefront facets must be built from values that published variants
+    // actually use. Global options are admin templates and are never assigned
+    // directly to a variant, so exposing them here creates empty filters.
+    const where = conds.join(" AND ")
     const { rows } = await pool.query(
-      `SELECT o.*, COALESCE((SELECT json_agg(json_build_object('id', ov.id, 'value', ov.value) ORDER BY ov.rank, ov.created_at) FROM product_option_value ov WHERE ov.option_id=o.id AND ov.deleted_at IS NULL), '[]') AS values
-       FROM product_option o ${where} ORDER BY o.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, limit, offset]
+      `WITH active_values AS (
+         SELECT LOWER(TRIM(o.title)) AS title_key, o.title,
+                LOWER(TRIM(ov.value)) AS value_key, ov.value, ov.id
+         FROM product_option o
+         JOIN product_option_value ov ON ov.option_id = o.id
+         JOIN product_variant_option_value pvov ON pvov.option_value_id = ov.id
+         JOIN product_variant v ON v.id = pvov.variant_id AND v.product_id = o.product_id
+         JOIN product p ON p.id = v.product_id
+         WHERE ${where}
+           AND (
+             LOWER(TRIM(ov.value)) NOT IN ('sách điện tử', 'ebook', 'e-book')
+             OR EXISTS (
+               SELECT 1 FROM ebook_asset ea
+               WHERE ea.variant_id = v.id AND ea.is_active = TRUE AND ea.deleted_at IS NULL
+             )
+           )
+       ), grouped_values AS (
+         SELECT title_key, MIN(title) AS title, value_key, MIN(value) AS value,
+                ARRAY_AGG(DISTINCT id) AS value_ids
+         FROM active_values
+         GROUP BY title_key, value_key
+       )
+       SELECT 'facet_' || MD5(title_key) AS id, MIN(title) AS title,
+              FALSE AS is_exclusive, NULL::text AS product_id,
+              JSON_AGG(
+                JSON_BUILD_OBJECT(
+                  'id', 'facetval_' || MD5(title_key || ':' || value_key),
+                  'value', value,
+                  'value_ids', value_ids
+                ) ORDER BY value
+              ) AS values
+       FROM grouped_values
+       GROUP BY title_key
+       ORDER BY MIN(title)`,
+      params
     )
-    res.json({ product_options: rows, count: total.rows[0].count, offset, limit })
+    res.json({ product_options: rows.slice(offset, offset + limit), count: rows.length, offset, limit })
   } catch (e) {
     next(e)
   }

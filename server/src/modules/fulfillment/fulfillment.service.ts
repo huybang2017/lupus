@@ -1,5 +1,31 @@
 import { pool } from "../../db"
+import { ghnQuoteService } from "./ghn-quote.service"
 import { locationsService } from "./locations.service"
+
+async function applyCalculatedShippingPrice(options: any[], kind: "cart" | "order", id: string) {
+  let ghnQuote: ReturnType<typeof ghnQuoteService.forCart> | null = null
+  return Promise.all(
+    options.map(async (option) => {
+      if (option.price_type !== "calculated") return option
+      if (option.provider_id !== "ghn") {
+        throw Object.assign(new Error(`Không hỗ trợ tính cước cho nhà vận chuyển ${option.provider_id}`), { statusCode: 400 })
+      }
+      ghnQuote ??= kind === "cart" ? ghnQuoteService.forCart(id) : ghnQuoteService.forOrder(id)
+      const quote = await ghnQuote
+      return {
+        ...option,
+        amount: quote.amount,
+        currency_code: quote.currency_code,
+        calculated_price: {
+          calculated_amount: quote.amount,
+          original_amount: quote.amount,
+          currency_code: quote.currency_code,
+        },
+        data: { ...(option.data ?? {}), quote },
+      }
+    })
+  )
+}
 
 // Port of Lupus fulfillment flows: create-fulfillment, create-shipment, cancel-fulfillment,
 // mark-as-delivered (core-flows/src/order/workflows/*). Lifecycle enforced exactly:
@@ -15,38 +41,46 @@ export class FulfillmentService {
   async optionsForCart(cartId: string) {
     const cart = await pool.query(
       `SELECT c.currency_code, c.region_id, c.sales_channel_id, ca.country_code, ca.postal_code, ca.province, ca.city,
-              COALESCE((SELECT SUM(oli.quantity) FROM cart_line_item oli WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL),0)::int AS qty,
-              COALESCE((SELECT SUM(oli.quantity*oli.unit_price) FROM cart_line_item oli WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL),0)::int AS subtotal,
-              COALESCE((SELECT SUM(CASE WHEN p.weight IS NULL THEN 0 ELSE p.weight * oli.quantity END) FROM cart_line_item oli LEFT JOIN product_variant v ON v.id=oli.variant_id LEFT JOIN product p ON p.id=COALESCE(oli.product_id, v.product_id) WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL),0) AS weight
+              COALESCE((SELECT SUM(oli.quantity) FROM cart_line_item oli WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0)::int AS qty,
+              COALESCE((SELECT SUM(oli.quantity*oli.unit_price) FROM cart_line_item oli WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0)::int AS subtotal,
+              COALESCE((SELECT SUM(CASE WHEN p.weight IS NULL THEN 0 ELSE p.weight * oli.quantity END) FROM cart_line_item oli LEFT JOIN product_variant v ON v.id=oli.variant_id LEFT JOIN product p ON p.id=COALESCE(oli.product_id, v.product_id) WHERE oli.cart_id=c.id AND oli.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0) AS weight
        FROM cart c LEFT JOIN cart_address ca ON ca.cart_id=c.id AND ca.kind='shipping' WHERE c.id=$1`,
       [cartId]
     )
     if (!cart.rows[0]) throw Object.assign(new Error("Cart not found"), { statusCode: 404 })
     const c = cart.rows[0]
-    return this.optionsForContext(c.currency_code, (c.country_code ?? "").toLowerCase(), c.postal_code ?? "", {
+    const options = await this.optionsForContext(c.currency_code, (c.country_code ?? "").toLowerCase(), c.postal_code ?? "", {
       weight: Number(c.weight),
       subtotal: Number(c.subtotal),
       quantity: Number(c.qty),
     }, { region_id: c.region_id, sales_channel_id: c.sales_channel_id, province: c.province ?? "", city: c.city ?? "" })
+    return applyCalculatedShippingPrice(options, "cart", cartId)
   }
 
   /** Same option list as optionsForCart, sourced from an order (currency, shipping address, lines). */
   async optionsForOrder(orderId: string) {
     const order = await pool.query(
       `SELECT o.currency_code, o.region_id, o.sales_channel_id, ca.country_code, ca.postal_code, ca.province, ca.city,
-              COALESCE((SELECT SUM(oli.quantity) FROM order_line_item oli WHERE oli.order_id=o.id),0)::int AS qty,
-              COALESCE((SELECT SUM(oli.quantity*oli.unit_price) FROM order_line_item oli WHERE oli.order_id=o.id),0)::int AS subtotal,
-              COALESCE((SELECT SUM(CASE WHEN p.weight IS NULL THEN 0 ELSE p.weight * oli.quantity END) FROM order_line_item oli LEFT JOIN product_variant v ON v.id=oli.variant_id LEFT JOIN product p ON p.id=COALESCE(oli.product_id, v.product_id) WHERE oli.order_id=o.id),0) AS weight
+              COALESCE((SELECT SUM(oli.quantity) FROM order_line_item oli WHERE oli.order_id=o.id
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0)::int AS qty,
+              COALESCE((SELECT SUM(oli.quantity*oli.unit_price) FROM order_line_item oli WHERE oli.order_id=o.id
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0)::int AS subtotal,
+              COALESCE((SELECT SUM(CASE WHEN p.weight IS NULL THEN 0 ELSE p.weight * oli.quantity END) FROM order_line_item oli LEFT JOIN product_variant v ON v.id=oli.variant_id LEFT JOIN product p ON p.id=COALESCE(oli.product_id, v.product_id) WHERE oli.order_id=o.id
+                AND NOT EXISTS (SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL)),0) AS weight
        FROM "order" o LEFT JOIN order_address ca ON ca.order_id=o.id AND ca.kind='shipping' WHERE o.id=$1`,
       [orderId]
     )
     if (!order.rows[0]) throw Object.assign(new Error("Order not found"), { statusCode: 404 })
     const o = order.rows[0]
-    return this.optionsForContext(o.currency_code, (o.country_code ?? "").toLowerCase(), o.postal_code ?? "", {
+    const options = await this.optionsForContext(o.currency_code, (o.country_code ?? "").toLowerCase(), o.postal_code ?? "", {
       weight: Number(o.weight),
       subtotal: Number(o.subtotal),
       quantity: Number(o.qty),
     }, { region_id: o.region_id, sales_channel_id: o.sales_channel_id, province: o.province ?? "", city: o.city ?? "" })
+    return applyCalculatedShippingPrice(options, "order", orderId)
   }
 
   /**
@@ -72,7 +106,10 @@ export class FulfillmentService {
         if (!(await this.zoneServes(o.service_zone_id, country, extra.province ?? "", extra.city ?? "", postal, extra.sales_channel_id ?? null))) continue
       } else if (!(await this.legacyZoneServes(o, country, postal))) continue
 
-      const price = await this.priceFor(o, currency, extra.region_id ?? null, ctx.subtotal ?? 0)
+      const price =
+        o.price_type === "calculated"
+          ? { amount: 0, currency_code: currency.toLowerCase() }
+          : await this.priceFor(o, currency, extra.region_id ?? null, ctx.subtotal ?? 0)
       if (!price) continue
 
       const rules = await pool.query(`SELECT * FROM shipping_option_rule WHERE shipping_option_id=$1`, [o.id])
@@ -90,7 +127,10 @@ export class FulfillmentService {
       }
       if (ok) {
         // every price of the option with its item_total conditions (the storefront's free-shipping nudge reads them)
-        const priceRows = (await pool.query(`SELECT * FROM shipping_option_price WHERE shipping_option_id = $1 AND deleted_at IS NULL`, [o.id])).rows
+        const priceRows =
+          o.price_type === "flat"
+            ? (await pool.query(`SELECT * FROM shipping_option_price WHERE shipping_option_id = $1 AND deleted_at IS NULL`, [o.id])).rows
+            : []
         const prices = priceRows.map((p: any) => ({
           id: p.id,
           amount: Number(p.amount),
@@ -214,9 +254,17 @@ export class FulfillmentService {
         [orderId, shippingOptionId ?? null]
       )
       for (const it of items) {
-        const line = await client.query(`SELECT quantity FROM order_line_item WHERE id=$1`, [it.line_item_id])
+        const line = await client.query(
+          `SELECT oli.quantity,
+                  EXISTS(SELECT 1 FROM ebook_asset ea WHERE ea.variant_id=oli.variant_id AND ea.is_active=TRUE AND ea.deleted_at IS NULL) AS is_ebook
+           FROM order_line_item oli WHERE oli.id=$1 AND oli.order_id=$2`,
+          [it.line_item_id, orderId]
+        )
         if (!line.rows[0]) {
           throw Object.assign(new Error(`Order line ${it.line_item_id} not found`), { statusCode: 404 })
+        }
+        if (line.rows[0].is_ebook) {
+          throw Object.assign(new Error("Sách điện tử được giao qua thư viện và không thể tạo vận đơn"), { statusCode: 400 })
         }
         const already = await client.query(
           `SELECT COALESCE(SUM(fi.quantity),0)::int AS q FROM fulfillment_item fi
